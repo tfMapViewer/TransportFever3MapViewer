@@ -21,6 +21,17 @@ async function parseFile(file) {
 }
 const bytesSource = bytes => ({ size: bytes.length, read: async (o, n) => bytes.subarray(o, o + n) });
 
+for (const [version, file, count] of [
+  [604, process.env.TF3_CROSSINGS_604, 28],
+  [605, process.env.TF3_CROSSINGS_605, 27],
+]) {
+  test(`format ${version}: recover all live level crossings`, { skip: !existsSync(file) && 'sample missing' }, async () => {
+    const map = await parseFile(file);
+    assert.equal(map.version, version);
+    assert.equal(map.crossings.length, count);
+  });
+}
+
 test('new sample: 48 cities, 121 industries, 239 facilities, 4787 rail segments', { skip: !existsSync(NEW) && 'sample missing' }, async () => {
   const map = await parseFile(NEW);
   const s = summarize(map);

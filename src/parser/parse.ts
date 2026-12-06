@@ -769,9 +769,11 @@ export async function collectSave(
     const junctions = new Set([...nodes].filter(([, p]) => p.modes === 3).map(([id]) => id));
     if (!junctions.size) return [];
     const counts = typeCounts(ents);
+    // Format 605 also uses value 2 in live crossing rows.
+    const maxCrossingState = version === 605 ? 2 : 1;
     function rowEnd(p: number): number {
       const n = U(p), q = p + 4 + 4 * n, end = p + 20 + 8 * n;
-      return n && n <= 256 && end <= size && U(q) === n - 1 && crossingTypes.has(U(end - 16)) && U(end - 12) <= 1 ? end : 0;
+      return n && n <= 256 && end <= size && U(q) === n - 1 && crossingTypes.has(U(end - 16)) && U(end - 12) <= maxCrossingState ? end : 0;
     }
     function fromHeader(start: number): CrossingRecord[] | undefined {
       const count = U(start - 4);
