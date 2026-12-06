@@ -5,6 +5,7 @@ export interface CapturedStationCatchment {
   name: string;
   pos?: [number, number];
   circles: StationCatchment[];
+  acceptsCargo?: boolean;
 }
 export function collectLineFacts(reader: {
   streetPairs:Set<string>; version: number; counts: Map<number, number>; railSignals: Set<number>;

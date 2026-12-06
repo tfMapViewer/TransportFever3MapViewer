@@ -12,7 +12,13 @@ export interface PlaceStationEntry {
   point: MapPoint;
   mode: PlaceStationMode;
   lines: number;
+  /** Urban service city attribution (within townBlocks/hub threshold). Used for city.stations, "Served", and standaloneStations. */
   townIndex: number | null;
+  /**
+   * Geometric administrative city inference: equals townIndex when urban, otherwise nearest city center.
+   * Distinct from urban service (townIndex) and not guaranteed identical to the engine's runtime townId.
+   */
+  inferredTownIndex: number | null;
   directIndustryIndices: number[];
   directIndustryEvidence: Partial<Record<number, ReachEvidence>>;
   transferIndustryIndices: number[];
@@ -242,6 +248,7 @@ export function buildPlaceDirectory(
         mode: stationModeOf(p.path, p.roadsideStop),
         lines: Math.max(0, lineCount(p)),
         townIndex: null,
+        inferredTownIndex: null,
         directIndustryIndices: [],
         directIndustryEvidence: {},
         transferIndustryIndices: [],
@@ -310,6 +317,10 @@ export function buildPlaceDirectory(
   //    the exact radius when plots are absent. Outer-ring center candidates (<= r + 35m)
   //    without plots stay conservative as 'nearby' rather than 'catchment'; legacy maps
   //    without saved catchments fall back to conservative 'nearby' candidates only.
+  //    Note: cargo capability + catchment intersection is still geometric inference (not a
+  //    direct engine stockList link), but verified passenger-only stations (acceptsCargo === false)
+  //    never accept cargo stockLists and are excluded; unknown/legacy (undefined) stays allowed.
+  const canHandleCargo = (p: MapPoint): boolean => p.acceptsCargo !== false;
   const stationReachesTarget = (
     p: MapPoint,
     target: MapPoint,
@@ -331,6 +342,7 @@ export function buildPlaceDirectory(
 
   for (const s of stationEntries) {
     const p = s.point;
+    if (!canHandleCargo(p)) continue;
     for (const ind of industryList) {
       const evidence = stationReachesTarget(p, ind.point, INDUSTRY_NEARBY_PLOT_RADIUS, INDUSTRY_NEARBY_CENTER_RADIUS);
       if (evidence) {
@@ -400,6 +412,7 @@ export function buildPlaceDirectory(
       for (let i = 0; i < resolved.length; i++) {
         for (let j = i + 1; j < resolved.length; j++) {
           const a = resolved[i], b = resolved[j];
+          if (!canHandleCargo(a.point) || !canHandleCargo(b.point)) continue;
           if (Math.hypot(a.point.x - b.point.x, a.point.y - b.point.y) <= TRANSFER_SHUTTLE_STOP_DIST) {
             addShuttleEdge(a.index, b.index);
           }
@@ -421,7 +434,7 @@ export function buildPlaceDirectory(
       viaWarehouseName?: string,
       viaShuttle?: boolean,
     ): void => {
-      if (directSet.has(st.index)) return;
+      if (!canHandleCargo(st.point) || directSet.has(st.index)) return;
       const dist = Math.hypot(st.point.x - ind.point.x, st.point.y - ind.point.y);
       if (dist > TRANSFER_MAX_INDUSTRY_DIST) return;
       const existing = transferMap.get(st.index);
@@ -466,12 +479,12 @@ export function buildPlaceDirectory(
         const neighbor = stationByIndex.get(nIdx);
         if (!neighbor) continue;
         const firstWh = neighbor.warehouseIndices.length ? warehousesByIndex.get(neighbor.warehouseIndices[0]) : undefined;
-        recordTransfer(neighbor, firstWh?.index, firstWh?.point.name, true);
+        recordTransfer(neighbor, firstWh?.index, firstWh ? (placeDisplayName(firstWh.point) || undefined) : undefined, true);
         for (const whIdx of neighbor.warehouseIndices) {
           if (reachedWarehouses.has(whIdx)) continue;
           const wh = warehousesByIndex.get(whIdx)!;
           for (const peer of wh.directStations) {
-            recordTransfer(peer, wh.index, wh.point.name, true);
+            recordTransfer(peer, wh.index, placeDisplayName(wh.point) || undefined, true);
           }
         }
       }
@@ -484,7 +497,7 @@ export function buildPlaceDirectory(
       const { dist, usedPlots } = distanceToFacility(pos.x, pos.y, ind.point);
       if (dist <= (usedPlots ? 260 : 320)) {
         for (const st of wh.directStations) {
-          recordTransfer(st, wh.index, wh.point.name, false);
+          recordTransfer(st, wh.index, placeDisplayName(wh.point) || undefined, false);
         }
       }
     }
@@ -492,11 +505,21 @@ export function buildPlaceDirectory(
     ind.transferStations = [...transferMap.values()];
   }
 
-  // 5. Station -> City attribution (independent of industry/warehouse links!).
+  // 5. Station -> City attribution (city urban service and industry service may coexist).
+  //    townIndex records urban service only (keeps standaloneStations intact and prevents rural
+  //    stations from being counted as urban "Served"); inferredTownIndex records nearest city
+  //    center separately when townIndex is null.
   for (const s of stationEntries) {
     if (!citySpatials.length) continue;
     const p = s.point;
     const isHubMode = s.mode === 'air' || s.mode === 'water';
+
+    let nearestCenterCity: PlaceCityEntry | null = null;
+    let nearestCenterDist = Infinity;
+    for (const cs of citySpatials) {
+      const d = Math.hypot(p.x - cs.city.point.x, p.y - cs.city.point.y);
+      if (d < nearestCenterDist) { nearestCenterDist = d; nearestCenterCity = cs.city; }
+    }
 
     let bestCity: PlaceCityEntry | null = null;
     if (hasTownBlocks) {
@@ -513,47 +536,28 @@ export function buildPlaceDirectory(
       }
       const primaryLimit = isHubMode ? CITY_HUB_BLOCK_RADIUS : CITY_BLOCK_RADIUS;
       if (bestBlockCity && bestBlockDist <= primaryLimit) {
-        // If a non-hub station directly serves an industry and is much closer to the industry than the urban edge, prefer industry-only unless inside urban edge (<= 160m).
-        if (!isHubMode && s.directIndustryIndices.length && bestBlockDist > 160) {
-          bestCity = null;
-        } else {
-          bestCity = bestBlockCity;
-        }
-      } else if (isHubMode && bestBlockCity && bestBlockDist <= CITY_OUTLYING_HUB_BLOCK_RADIUS) {
-        // Outlying port / airport serving a city (e.g. coastal harbor or suburban airport).
-        if (!s.directIndustryIndices.length) {
-          bestCity = bestBlockCity;
-        }
-      } else if (isHubMode) {
+        bestCity = bestBlockCity;
+      } else if (isHubMode && bestBlockCity && bestBlockDist <= CITY_OUTLYING_HUB_BLOCK_RADIUS && !s.directIndustryIndices.length) {
+        // Outlying port / airport serving a city (e.g. coastal harbor or suburban airport);
+        // keep outlying industry ports (> 500m from urban blocks) from being misattributed to a neighboring city.
+        bestCity = bestBlockCity;
+      } else if (isHubMode && nearestCenterCity && nearestCenterDist <= 2400 && nameStartsWithCity(p.name, nearestCenterCity.point.name)) {
         // Very outlying coastal port/airport whose name explicitly starts with the nearest city name.
-        let nearestCenterCity: PlaceCityEntry | null = null;
-        let nearestCenterDist = Infinity;
-        for (const cs of citySpatials) {
-          const d = Math.hypot(p.x - cs.city.point.x, p.y - cs.city.point.y);
-          if (d < nearestCenterDist) { nearestCenterDist = d; nearestCenterCity = cs.city; }
-        }
-        if (nearestCenterCity && nearestCenterDist <= 2400 && nameStartsWithCity(p.name, nearestCenterCity.point.name) && !s.directIndustryIndices.length) {
-          bestCity = nearestCenterCity;
-        }
+        bestCity = nearestCenterCity;
       }
     } else {
-      let nearest: PlaceCityEntry | null = null;
-      let nearestDist = Infinity;
-      for (const cs of citySpatials) {
-        const d = Math.hypot(p.x - cs.city.point.x, p.y - cs.city.point.y);
-        if (d < nearestDist) { nearestDist = d; nearest = cs.city; }
-      }
       const limit = isHubMode ? CITY_FALLBACK_HUB_CENTER_RADIUS : CITY_FALLBACK_CENTER_RADIUS;
-      if (nearest && nearestDist <= limit) {
-        const indNear = s.directIndustryIndices.length > 0;
-        if (!isHubMode && indNear && nearestDist > 450) bestCity = null;
-        else bestCity = nearest;
+      if (nearestCenterCity && nearestCenterDist <= limit) {
+        bestCity = nearestCenterCity;
       }
     }
 
     if (bestCity) {
       s.townIndex = bestCity.index;
+      s.inferredTownIndex = bestCity.index;
       bestCity.stations.push(s);
+    } else if (nearestCenterCity) {
+      s.inferredTownIndex = nearestCenterCity.index;
     }
   }
 

@@ -35,10 +35,34 @@ export function readStations(lines, context) {
       for (const stationType of sharedTypes(members,groupType-3)) {
         const result = readTerminals(stationType,context);
         if (result && (!stops.length || stops.some(s => result.terminals.get(groups.get(s.id)?.[s.station])?.[s.terminal] !== undefined)))
-          return {groups, terminals: result.terminals, catchments: result.catchments};
+          return {groups, terminals: result.terminals, catchments: result.catchments, cargoCapable: result.cargoCapable};
       }
     }
   }
+}
+
+function classifyTerminalCargo(version, flags, sets) {
+  if (!sets) return undefined;
+  const hasSets = sets.length > 0;
+  const setHasCargo = sets.some(s => s.inc.some(c => c !== 'PASSENGERS' && !s.exc.includes(c)));
+  const setPassengerOnly = hasSets && sets.every(s => s.inc.length > 0 && s.inc.every(c => c === 'PASSENGERS' || s.exc.includes(c)));
+  // The 4-byte [cargoLoad, passengerLoad, cargoUnload, passengerUnload] layout is directly
+  // verified on formats 604 and 605. Earlier formats rely only on unambiguous included\excluded sets.
+  if (version >= 604) {
+    if (!flags || flags.length !== 4 || flags.some(v => v > 1)) return undefined;
+    const flagCargo = flags[0] === 1 || flags[2] === 1;
+    const flagPass = flags[1] === 1 || flags[3] === 1;
+    if (hasSets) {
+      if (flagCargo && !setPassengerOnly) return true;
+      if (!flagCargo && setPassengerOnly) return false;
+      return undefined;
+    }
+    if (flagCargo) return true;
+    if (!flagCargo && flagPass) return false;
+    return undefined;
+  }
+  if (hasSets && setHasCargo) return true;
+  return undefined;
 }
 
 function readTerminals(stationType, {tables,idSlots,ents,U,F,B,size,version}) {
@@ -47,6 +71,7 @@ function readTerminals(stationType, {tables,idSlots,ents,U,F,B,size,version}) {
   const stationsBySlot = idSlots(stationType);
   const terminals = new Map();
   const catchments = new Map();
+  const cargoCapable = new Map();
   for (const [start, n] of tables(stationType, 17)) {
     let p = start;
     function vector(stride) {
@@ -54,33 +79,78 @@ function readTerminals(stationType, {tables,idSlots,ents,U,F,B,size,version}) {
       p += 4 + stride * U(p);
       if (p > size) throw invalidCandidate;
     }
+    // Never reject a valid station table on unusually long cargo strings: skip by verified length
+    // and return null so only this terminal's cargo classification degrades to unknown.
+    function readCargoString() {
+      if (p + 4 > size) throw invalidCandidate;
+      const len = U(p); p += 4;
+      if (p + len > size) throw invalidCandidate;
+      if (len > 256) {
+        p += len;
+        return null;
+      }
+      let s = '';
+      for (let c = 0; c < len; c++) s += String.fromCharCode(B(p + c));
+      p += len;
+      return s;
+    }
     try {
       for (let i = 0; i < n; i++) {
         const count = U(p), nodes = []; p += 4;
         if (count > 65536) throw invalidCandidate;
+        const liveStation = stationsBySlot.has(i);
+        let sawCargoTrue = false, sawCargoUnknown = false;
         for (let j = 0; j < count; j++) {
           const entity = U(p), index = U(p + 4);
-          if (index >= 65536 || (stationsBySlot.has(i) && ents.get(entity, networkType) === undefined)) throw invalidCandidate;
+          if (index >= 65536 || (liveStation && ents.get(entity, networkType) === undefined)) throw invalidCandidate;
           nodes.push(nodeKey(entity, index)); p += 8;
           vector(8); vector(8); vector(8);
           p += version === 568 ? 4 : 8;
-          if (B(p) > 1) throw invalidCandidate;
-          p += (version === 568 ? 3 : 5) + 4 * B(p);
+          const b0 = B(p);
+          if (b0 > 1) throw invalidCandidate;
+          const flagOff = p + 1 + 4 * b0;
+          const flags = liveStation && version >= 604 && flagOff + 4 <= size
+            ? [B(flagOff), B(flagOff + 1), B(flagOff + 2), B(flagOff + 3)]
+            : null;
+          p += (version === 568 ? 3 : 5) + 4 * b0;
           const speeds = U(p); p += 4;
           if (speeds > 4096) throw invalidCandidate;
+          const sets = liveStation ? [] : null;
+          let setsReadable = liveStation;
           for (let k = 0; k < speeds; k++) {
             p += 8;
-            // Cargo type set, with included and excluded counted strings.
+            // Cargo type set, with included (list=0) and excluded (list=1) counted strings kept separate.
+            const inc = setsReadable ? [] : null;
+            const exc = setsReadable ? [] : null;
             for (let list = 0; list < 2; list++) {
               const strings = U(p); p += 4;
               if (strings > 4096) throw invalidCandidate;
-              for (let s = 0; s < strings; s++) vector(1);
+              for (let s = 0; s < strings; s++) {
+                if (setsReadable) {
+                  const str = readCargoString();
+                  if (str === null) setsReadable = false;
+                  else (list === 0 ? inc : exc).push(str);
+                } else {
+                  vector(1);
+                }
+              }
             }
+            if (setsReadable) sets.push({ inc, exc });
             p += 8;
           }
           p += version === 568 ? 4 : 8;
+          if (liveStation) {
+            const cap = classifyTerminalCargo(version, flags, setsReadable ? sets : null);
+            if (cap === true) sawCargoTrue = true;
+            else if (cap === undefined) sawCargoUnknown = true;
+          }
         }
-        if (stationsBySlot.has(i)) terminals.set(stationsBySlot.get(i), nodes);
+        if (liveStation) {
+          const stationId = stationsBySlot.get(i);
+          terminals.set(stationId, nodes);
+          if (sawCargoTrue) cargoCapable.set(stationId, true);
+          else if (count > 0 && !sawCargoUnknown) cargoCapable.set(stationId, false);
+        }
         if (B(p) > 1) throw invalidCandidate;
         p += 1 + 4 * B(p); // optional station tag
         vector(8); p += 4; // shared pool edges and capacity
@@ -88,7 +158,7 @@ function readTerminals(stationType, {tables,idSlots,ents,U,F,B,size,version}) {
         if (p + 4 > size) throw invalidCandidate;
         const circleCount = U(p); p += 4;
         if (circleCount > 4096 || p + 16 * circleCount > size) throw invalidCandidate;
-        if (F && stationsBySlot.has(i) && circleCount > 0) {
+        if (F && liveStation && circleCount > 0) {
           const circles = [];
           for (let c = 0; c < circleCount; c++) {
             const cx = F(p + 16 * c), cy = F(p + 16 * c + 4), cr = F(p + 16 * c + 12);
@@ -106,7 +176,8 @@ function readTerminals(stationType, {tables,idSlots,ents,U,F,B,size,version}) {
       if (error !== invalidCandidate) throw error;
       terminals.clear();
       catchments.clear();
+      cargoCapable.clear();
     }
   }
-  if (terminals.size === stationsBySlot.size) return { terminals, catchments };
+  if (terminals.size === stationsBySlot.size) return { terminals, catchments, cargoCapable };
 }

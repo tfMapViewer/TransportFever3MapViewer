@@ -697,6 +697,9 @@ export async function collectSave(
             if (usedEntry.has(entry) || usedFac.has(target)) continue;
             usedEntry.add(entry);
             usedFac.add(target);
+            if (typeof entry.acceptsCargo === 'boolean') {
+              target.acceptsCargo = target.acceptsCargo === true || entry.acceptsCargo;
+            }
             if (!entry.circles.length) continue;
             const list = (target.catchment ??= []);
             for (const [cx, cy, cr] of entry.circles) {
@@ -721,6 +724,7 @@ export async function collectSave(
               x: Math.round(pos[0] * 10) / 10,
               y: Math.round(pos[1] * 10) / 10,
               ...(circles.length && { catchment: circles }),
+              ...(typeof entry.acceptsCargo === 'boolean' && { acceptsCargo: entry.acceptsCargo }),
             });
           }
         },

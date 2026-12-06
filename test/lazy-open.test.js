@@ -1940,9 +1940,15 @@ test('master-detail place picker groups stations under cities and industries, su
     await page.selectOption('#places-filters .places-type-select', '');
     assert.equal(await page.locator('#places-master .places-master-item').count(), 2);
 
-    // Hubs & other tab: shows standalone hubs, warehouses with connected stations, landmarks, and depots.
+    // Hubs & other tab: shows standalone hubs (with inferred nearest city label), warehouses, landmarks, and depots.
     await page.click('[data-places-tab="extra"]');
-    assert.match(await page.textContent('#places-detail'), /青岭编组站/);
+    const hubDetail = await page.textContent('#places-detail');
+    assert.match(hubDetail, /青岭编组站/);
+    assert.match(hubDetail, /最近城市：海城（推测）/);
+    await page.locator('#places-detail .places-row').filter({ hasText: '青岭编组站' }).click();
+    const hubInfo = await page.textContent('#info');
+    assert.match(hubInfo, /最近城市：海城（推测）/);
+    assert.doesNotMatch(hubInfo, /属 海城/);
     await page.locator('#places-master .places-master-item').filter({ hasText: '仓库' }).click();
     const whDetail = await page.textContent('#places-detail');
     assert.match(whDetail, /煤矿仓库/);
@@ -1985,6 +1991,7 @@ test('master-detail place picker groups stations under cities and industries, su
               { x: 2000, y: 0, name: 'North Coal Mine', path: 'industries/coal_mine/coal_mine.con', axes: [1, 0, 0, 1], slots: [] },
               { x: 2090, y: 0, name: 'Mine Truck Bay', path: 'stations/street/modular_street_station/modular_terminal.con', axes: [1, 0, 0, 1], slots: [], catchment: [[2090, 0, 100]] },
               { x: 2000, y: 130, name: 'Mine Outer Stop', path: 'stations/street/modular_street_station/modular_terminal.con', axes: [1, 0, 0, 1], slots: [], catchment: [[2000, 130, 100]] },
+              { x: 3800, y: 2000, name: 'Outback Junction', path: 'stations/rail/modular_station/modular_station.con', axes: [1, 0, 0, 1], slots: [] },
             ],
           });
           window.__tf3Viewer.setRoutes?.({
@@ -2037,6 +2044,17 @@ test('master-detail place picker groups stations under cities and industries, su
         assert.doesNotMatch(enIndInfo, /[\u4e00-\u9fff]/);
         const enIndOverlay = await page.evaluate(() => window.__tf3Viewer.view.relationOverlay);
         assert.equal(enIndOverlay?.links.filter(l => l.kind === 'direct').length, 1);
+        // Hubs & other tab: standalone hub shows explicit estimated nearest city in list and #info.
+        await page.click('[data-places-tab="extra"]');
+        const enHubDetail = await page.textContent('#places-detail');
+        assert.match(enHubDetail, /Outback Junction/);
+        assert.match(enHubDetail, /Nearest city: Idleburg \(est\.\)/);
+        assert.doesNotMatch(enHubDetail, /[\u4e00-\u9fff]/);
+        await page.locator('#places-detail .places-row').filter({ hasText: 'Outback Junction' }).click();
+        const enHubInfo = await page.textContent('#info');
+        assert.match(enHubInfo, /Nearest city: Idleburg \(est\.\)/);
+        assert.doesNotMatch(enHubInfo, /In Idleburg/);
+        assert.doesNotMatch(enHubInfo, /[\u4e00-\u9fff]/);
       }
       const box = await page.evaluate(() => {
         const panel = document.querySelector('#places-menu .places-panel');

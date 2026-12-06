@@ -477,6 +477,15 @@ export function createViewerController(host: ViewerHost): ViewerController {
           if (city) {
             chips.push(makeChip(ui(`属 ${city.point.name}`, `In ${city.point.name}`), () => focusPlacePoint(city.index)));
           }
+        } else if (st.inferredTownIndex !== null) {
+          const city = placeCityByIndex.get(st.inferredTownIndex);
+          if (city) {
+            chips.push(makeChip(
+              ui(`最近城市：${city.point.name}（推测）`, `Nearest city: ${city.point.name} (est.)`),
+              () => focusPlacePoint(city.index),
+              'nearby',
+            ));
+          }
         }
         const indIds: [number, 'catchment' | 'nearby' | 'transfer'][] = [
           ...st.directIndustryIndices.map(i => [i, st.directIndustryEvidence[i] || 'nearby'] as [number, 'catchment' | 'nearby' | 'transfer']),
@@ -1239,7 +1248,13 @@ export function createViewerController(host: ViewerHost): ViewerController {
               'div',
               { class: 'places-detail-group' },
               h('div', { class: 'places-detail-sec' }, ui(`独立中转车站（${standalone.length}）`, `Standalone hubs (${standalone.length})`)),
-              ...standalone.map(s => renderStationRow(s)),
+              ...standalone.map(s => {
+                const city = s.inferredTownIndex !== null ? placeCityByIndex.get(s.inferredTownIndex) : undefined;
+                const sub = city
+                  ? ui(`最近城市：${city.point.name}（推测）`, `Nearest city: ${city.point.name} (est.)`)
+                  : undefined;
+                return renderStationRow(s, sub);
+              }),
             ),
           ],
         });

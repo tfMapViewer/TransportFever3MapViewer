@@ -63,7 +63,9 @@ export interface SerializedMeta {
   packages?: string[];
   facilityRefs?: [number, number | null, ...true[]][];
   stationCatchments?: [number, ...StationCatchment[]][];
+  stationCargo?: [number, 0 | 1][];
   roadsideStops?: [number, string, number, number, ...StationCatchment[]][];
+  roadsideStopCargo?: [number, 0 | 1][];
   roadNodes?: number[];
   crossings?: CrossingRecord[];
   townBlocks?: TownBlock[];
@@ -183,8 +185,14 @@ export async function encodeMap(map: MapData, extra: EncodeMapExtra = {}): Promi
     if (circles.length) catchments.push([i, ...circles]);
   });
   if (catchments.length) meta.stationCatchments = catchments;
+  const stationCargo: [number, 0 | 1][] = [];
+  map.fac.forEach((f, i) => {
+    if (typeof f.acceptsCargo === 'boolean') stationCargo.push([i, f.acceptsCargo ? 1 : 0]);
+  });
+  if (stationCargo.length) meta.stationCargo = stationCargo;
   if (map.roadsideStops?.length) {
     const stops: [number, string, number, number, ...StationCatchment[]][] = [];
+    const stopCargo: [number, 0 | 1][] = [];
     for (const s of map.roadsideStops) {
       if (!Number.isSafeInteger(s.id) || s.id < 0 || !Number.isFinite(s.x) || !Number.isFinite(s.y)) continue;
       const circles: StationCatchment[] = [];
@@ -195,8 +203,10 @@ export async function encodeMap(map: MapData, extra: EncodeMapExtra = {}): Promi
         if (rr > 0 && rr <= 5000) circles.push([round(c[0]), round(c[1]), rr]);
       }
       stops.push([s.id, s.name || '', round(s.x), round(s.y), ...circles]);
+      if (typeof s.acceptsCargo === 'boolean') stopCargo.push([s.id, s.acceptsCargo ? 1 : 0]);
     }
     if (stops.length) meta.roadsideStops = stops;
+    if (stopCargo.length) meta.roadsideStopCargo = stopCargo;
   }
   if (map.roadNodes?.length) meta.roadNodes = map.roadNodes;
   if (map.crossings?.length) meta.crossings = map.crossings;
@@ -338,8 +348,42 @@ export function checkStationCatchments(meta: SerializedMeta): Map<number, Statio
   return out;
 }
 
+export function checkStationCargo(meta: SerializedMeta): Map<number, boolean> {
+  const out = new Map<number, boolean>();
+  if (meta.stationCargo === undefined) return out;
+  if (!Array.isArray(meta.stationCargo)) throw new PayloadError('车站货运能力数据损坏');
+  for (const row of meta.stationCargo) {
+    if (!Array.isArray(row) || row.length !== 2) throw new PayloadError('车站货运能力数据损坏');
+    const [i, flag] = row;
+    if (!Number.isInteger(i) || i < 0 || i >= meta.fac.length || out.has(i) || (flag !== 0 && flag !== 1)) {
+      throw new PayloadError('车站货运能力数据损坏');
+    }
+    out.set(i, flag === 1);
+  }
+  return out;
+}
+
+export function checkRoadsideStopCargo(meta: SerializedMeta): Map<number, boolean> {
+  const out = new Map<number, boolean>();
+  if (meta.roadsideStopCargo === undefined) return out;
+  if (!Array.isArray(meta.roadsideStopCargo)) throw new PayloadError('车站货运能力数据损坏');
+  for (const row of meta.roadsideStopCargo) {
+    if (!Array.isArray(row) || row.length !== 2) throw new PayloadError('车站货运能力数据损坏');
+    const [id, flag] = row;
+    if (!Number.isSafeInteger(id) || id < 0 || out.has(id) || (flag !== 0 && flag !== 1)) {
+      throw new PayloadError('车站货运能力数据损坏');
+    }
+    out.set(id, flag === 1);
+  }
+  return out;
+}
+
 export function checkRoadsideStops(meta: SerializedMeta): RoadsideStopRecord[] | undefined {
-  if (meta.roadsideStops === undefined) return undefined;
+  const cargoMap = checkRoadsideStopCargo(meta);
+  if (meta.roadsideStops === undefined) {
+    if (cargoMap.size > 0) throw new PayloadError('车站货运能力数据损坏');
+    return undefined;
+  }
   if (!Array.isArray(meta.roadsideStops)) throw new PayloadError('路边站牌数据损坏');
   const out: RoadsideStopRecord[] = [];
   const seen = new Set<number>();
@@ -368,7 +412,17 @@ export function checkRoadsideStops(meta: SerializedMeta): RoadsideStopRecord[] |
       }
       valid.push([c[0], c[1], c[2]]);
     }
-    out.push({ id, name, x, y, ...(valid.length && { catchment: valid }) });
+    out.push({
+      id,
+      name,
+      x,
+      y,
+      ...(valid.length && { catchment: valid }),
+      ...(cargoMap.has(id) && { acceptsCargo: cargoMap.get(id) }),
+    });
+  }
+  for (const id of cargoMap.keys()) {
+    if (!seen.has(id)) throw new PayloadError('车站货运能力数据损坏');
   }
   return out.length ? out : undefined;
 }
@@ -450,6 +504,7 @@ export async function decodeMap(bytes: Uint8Array, {verifyNetwork=false, loadCac
   const { roadNodes, crossings } = checkRoadMetadata(meta, meta.roadNodes === undefined ? 0 : edges.reduce((count, e) => count + Number(!e[0] && !e[9]), 0));
   const refs = checkFacilityRefs(meta);
   const catchments = checkStationCatchments(meta);
+  const stationCargo = checkStationCargo(meta);
   const roadsideStops = checkRoadsideStops(meta);
   const routes = loadCachedRoutes && meta.routeDoc !== undefined ? unpackRouteDocument(meta.routeDoc) : undefined;
   return {
@@ -478,6 +533,7 @@ export async function decodeMap(bytes: Uint8Array, {verifyNetwork=false, loadCac
       return {
         ...refs.get(i),
         ...(catchments.has(i) && { catchment: catchments.get(i) }),
+        ...(stationCargo.has(i) && { acceptsCargo: stationCargo.get(i) }),
         ...(disableStation === true && { disableStation }),
         ...(plots && { plots }),
         ...(surfaces && { plotSurfaces: surfaces }),

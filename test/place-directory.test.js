@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPlaceDirectory, stationModeOf } from '../dist/node/viewer/place-directory.js';
 import { computeCircleUnionLoops } from '../dist/node/viewer/circle-union.js';
-import { decodeMap, encodeMap, PayloadError } from '../dist/node/shared/mapdata.js';
+import { decodeMap, encodeMap, checkRoadsideStops, PayloadError } from '../dist/node/shared/mapdata.js';
 import { payloadErrorText } from '../dist/node/i18n/payload.js';
+import { readStations } from '../dist/node/parser/routing/stations.js';
+import { validateMapMetadata } from '../server/validate-map-metadata.js';
 
 function rectRing(x0, y0, x1, y1, kind = 0) {
   return [kind, x0, y0, x1, y0, x1, y1, x0, y1];
@@ -498,4 +500,238 @@ test('saved catchment circles enforce exact radius for inside, boundary, and out
     ['Plot Boundary 100m', 'catchment'],
     ['Plot Inside 90m', 'catchment'],
   ]);
+});
+
+test('acceptsCargo gates direct/transfer cargo links for passenger-only stations while preserving unload-only, mixed, and legacy unknown stations', async () => {
+  const dir = buildPlaceDirectory([
+    { x: 0, y: 0, name: 'Harbor City', city: true, buildings: 120 },
+    { x: 180, y: 0, name: 'Urban Factory', industry: 'goods_factory', typeName: 'Goods Factory', plots: [rectRing(150, -30, 210, 30)] },
+    { x: 260, y: 0, name: 'City Warehouse', path: 'warehouses/warehouse.con', plots: [rectRing(240, -25, 280, 25)] },
+    // Pure passenger station right next to warehouse (42m) & factory (100m), connected by bus route to cargo station:
+    { x: 220, y: 30, name: 'Passenger Bus Hub', station: true, entityId: 7001, path: 'stations/street/modular_street_station/modular_terminal.con', catchment: [[220, 30, 175]], acceptsCargo: false },
+    // Mixed passenger+cargo rail station inside urban area & factory catchment:
+    { x: 120, y: 0, name: 'Mixed Rail Station', station: true, entityId: 7002, path: 'stations/rail/modular_station/modular_station.con', catchment: [[120, 0, 175]], acceptsCargo: true },
+    // Unload-only roadside stop touching warehouse:
+    { x: 290, y: 0, name: 'Roadside Unload Stop', station: true, roadsideStop: true, entityId: 7003, path: 'stations/street/roadside_stop.con', catchment: [[290, 0, 160]], acceptsCargo: true },
+    // Legacy station with unknown acceptsCargo (undefined):
+    { x: 310, y: 10, name: 'Legacy Cargo Stop', station: true, entityId: 7004, path: 'stations/street/modular_street_station/modular_terminal.con', catchment: [[310, 10, 175]] },
+    // Rural standalone rail hub far from townBlocks (must remain in standaloneStations, townIndex === null, inferredTownIndex === 0):
+    { x: 2200, y: 0, name: 'Rural Junction', station: true, entityId: 7005, path: 'stations/rail/modular_station/modular_station.con', acceptsCargo: true },
+  ], {
+    locale: 'en',
+    townBlocks: [[0, 0, 20, 0, 0, 20]],
+    routes: {
+      lines: [{
+        id: 501,
+        name: 'Shuttle 1',
+        stops: [
+          { id: 7002, name: 'Mixed Rail Station', x: 120, y: 0 },
+          { id: 7001, name: 'Passenger Bus Hub', x: 220, y: 30 },
+        ],
+      }],
+    },
+  });
+
+  const allStations = new Map();
+  for (const c of dir.cities) for (const s of c.stations) allStations.set(s.point.name, s);
+  for (const i of dir.industries) for (const s of i.stations) allStations.set(s.point.name, s);
+  for (const w of dir.warehouses) for (const s of w.stations) allStations.set(s.point.name, s);
+  for (const s of dir.standaloneStations) allStations.set(s.point.name, s);
+
+  // 1. Pure passenger station has NO warehouse, NO direct industry, and NO shuttle/warehouse transfer industry.
+  const passBus = allStations.get('Passenger Bus Hub');
+  assert.deepEqual(passBus.warehouseIndices, []);
+  assert.deepEqual(passBus.nearbyWarehouseIndices, []);
+  assert.deepEqual(passBus.directIndustryIndices, []);
+  assert.deepEqual(passBus.transferIndustryIndices, []);
+  assert.equal(passBus.townIndex, 0);
+
+  // 2. Mixed rail station coexists as BOTH urban city station AND direct industry + warehouse station.
+  const mixedRail = allStations.get('Mixed Rail Station');
+  assert.equal(mixedRail.townIndex, 0);
+  assert.equal(mixedRail.inferredTownIndex, 0);
+  assert.equal(mixedRail.directIndustryIndices.length, 1);
+  assert.equal(mixedRail.warehouseIndices.length, 1);
+
+  // 3. Unload-only roadside stop and legacy unknown station still match warehouse & transfer.
+  assert.equal(allStations.get('Roadside Unload Stop').warehouseIndices.length, 1);
+  assert.equal(allStations.get('Legacy Cargo Stop').warehouseIndices.length, 1);
+  assert.ok(!dir.industries[0].transferStations.some(l => l.station.point.name === 'Passenger Bus Hub'));
+
+  // 4. Rural standalone junction keeps townIndex === null (stays in standaloneStations), while inferredTownIndex points to nearest city.
+  const rural = allStations.get('Rural Junction');
+  assert.equal(rural.townIndex, null);
+  assert.equal(rural.inferredTownIndex, 0);
+  assert.deepEqual(dir.standaloneStations.map(s => s.point.name), ['Rural Junction']);
+
+  // 5. Codec round-trips acceptsCargo (true/false/undefined) on facilities and roadsideStops, and translates new PayloadError.
+  const encoded = await encodeMap({
+    version: 605,
+    date: '1983-11-08',
+    warnings: [],
+    terrain: { w: 1, h: 1, left: 0, top: 0, pixels: new Uint8Array([10]) },
+    edges: [],
+    cities: [{ name: 'Harbor City', x: 0, y: 0, buildings: 10 }],
+    fac: [
+      { path: 'stations/street/modular_street_station/modular_terminal.con', x: 220, y: 30, axes: [1, 0, 0, 1], slots: [], name: 'Passenger Bus Hub', acceptsCargo: false },
+      { path: 'stations/rail/modular_station/modular_station.con', x: 120, y: 0, axes: [1, 0, 0, 1], slots: [], name: 'Mixed Rail Station', acceptsCargo: true },
+      { path: 'stations/rail/modular_station/modular_station.con', x: 500, y: 0, axes: [1, 0, 0, 1], slots: [], name: 'Unknown Station' },
+    ],
+    roadsideStops: [
+      { id: 7003, name: 'Roadside Unload Stop', x: 290, y: 0, acceptsCargo: true },
+      { id: 7009, name: 'Roadside Unknown', x: 300, y: 0 },
+    ],
+    models: [],
+    instances: [],
+  });
+  const decoded = await decodeMap(encoded);
+  assert.equal(decoded.fac[0].acceptsCargo, false);
+  assert.equal(decoded.fac[1].acceptsCargo, true);
+  assert.equal(decoded.fac[2].acceptsCargo, undefined);
+  assert.equal(decoded.roadsideStops[0].acceptsCargo, true);
+  assert.equal(decoded.roadsideStops[1].acceptsCargo, undefined);
+  assert.equal(payloadErrorText('车站货运能力数据损坏', true), 'Station cargo capability data is corrupt.');
+});
+
+test('readStations parser classifies cargo flags/sets strictly, degrades long strings to unknown without dropping table, and gates historical flag formats', () => {
+  function buildBinaryCase(version, stationsSpec) {
+    // Build minimal byte buffer with group table (type 41) + station table (type 38).
+    const parts = [];
+    const pushU32 = v => { const b = Buffer.alloc(4); b.writeUInt32LE(v, 0); parts.push(b); };
+    const pushF32 = v => { const b = Buffer.alloc(4); b.writeFloatLE(v, 0); parts.push(b); };
+    const pushBytes = arr => parts.push(Buffer.from(arr));
+    const pushStr = s => { const buf = Buffer.from(s, 'ascii'); pushU32(buf.length); parts.push(buf); };
+
+    const groupStart = 0;
+    const groupCount = stationsSpec.length;
+    for (let i = 0; i < groupCount; i++) {
+      pushU32(1); // 1 member station per group
+      pushU32(200 + i); // station entity id
+    }
+    const stationStart = parts.reduce((n, b) => n + b.length, 0);
+    for (const st of stationsSpec) {
+      pushU32(st.terms.length);
+      for (const term of st.terms) {
+        pushU32(10); pushU32(0); // network node (entity=10, index=0)
+        pushU32(0); pushU32(0); pushU32(0); // 3 empty vectors
+        pushBytes(new Array(version === 568 ? 4 : 8).fill(0));
+        pushBytes([0]); // b0 = 0
+        const flagBytes = version === 568 ? (term.flags || [0, 0]).slice(0, 2) : (term.flags || [0, 1, 0, 1]);
+        pushBytes(flagBytes);
+        pushU32(term.sets.length);
+        for (const set of term.sets) {
+          pushBytes(new Array(8).fill(0));
+          pushU32(set.inc.length);
+          for (const s of set.inc) pushStr(s);
+          pushU32(set.exc.length);
+          for (const s of set.exc) pushStr(s);
+          pushBytes(new Array(8).fill(0));
+        }
+        pushBytes(new Array(version === 568 ? 4 : 8).fill(0));
+      }
+      pushBytes([0]); // optional station tag = none
+      pushU32(0); pushU32(0); // pool edges, cap
+      pushU32(1); pushF32(100); pushF32(200); pushF32(0); pushF32(150); // 1 catchment circle
+    }
+    const raw = Buffer.concat(parts);
+    const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    const groupBySlot = new Map(stationsSpec.map((_, i) => [i, 100 + i]));
+    const stationBySlot = new Map(stationsSpec.map((_, i) => [i, 200 + i]));
+    const ents = {
+      n: 400,
+      live: id => id === 10 || (id >= 100 && id < 100 + groupCount) || (id >= 200 && id < 200 + groupCount),
+      types: id => (id >= 100 && id < 100 + groupCount) ? [41] : (id >= 200 && id < 200 + groupCount) ? [38] : [3],
+      get: (id, t) => {
+        if (id === 10 && t === 3) return 0;
+        if (t === 41 && id >= 100 && id < 100 + groupCount) return id - 100;
+        if (t === 38 && id >= 200 && id < 200 + groupCount) return id - 200;
+        return undefined;
+      },
+    };
+    return readStations(
+      [{ stops: [{ id: 100, station: 0, terminal: 0 }] }],
+      {
+        version,
+        size: raw.length,
+        names: { type: 22 },
+        ents,
+        counts: new Map([[41, groupCount], [38, groupCount]]),
+        tables: type => type === 41 ? [[groupStart, groupCount]] : type === 38 ? [[stationStart, groupCount]] : [],
+        idSlots: type => type === 41 ? groupBySlot : stationBySlot,
+        U: o => dv.getUint32(o, true),
+        F: o => dv.getFloat32(o, true),
+        B: o => raw[o],
+      },
+    );
+  }
+
+  // Format 605: verified 4-byte flags + separate included/excluded + long string (>4096 bytes) degradation.
+  const longCargo = 'X'.repeat(5000);
+  const res605 = buildBinaryCase(605, [
+    { terms: [{ flags: [0, 1, 0, 1], sets: [{ inc: ['PASSENGERS'], exc: [] }] }] }, // 200: passenger-only -> false
+    { terms: [{ flags: [0, 1, 1, 1], sets: [{ inc: ['PASSENGERS', 'UNIVERSAL'], exc: [] }] }] }, // 201: unload-only -> true
+    { terms: [{ flags: [0, 1, 0, 1], sets: [{ inc: ['PASSENGERS'], exc: [] }] }, { flags: [1, 0, 1, 0], sets: [{ inc: ['GOODS'], exc: [] }] }] }, // 202: mixed -> true
+    { terms: [{ flags: [1, 0, 1, 0], sets: [{ inc: ['GOODS'], exc: ['GOODS'] }] }] }, // 203: excluded cancels included -> conflicts with cargo flag -> unknown
+    { terms: [{ flags: [0, 1, 0, 1], sets: [{ inc: [], exc: ['PASSENGERS'] }] }] }, // 204: exclude-only wildcard -> never passenger-only -> unknown
+    { terms: [{ flags: [1, 0, 1, 0], sets: [{ inc: [longCargo], exc: [] }] }] }, // 205: >4096 byte valid string -> table survives, cargo degrades to unknown
+  ]);
+  assert.ok(res605, 'valid station table with >4096-byte cargo string must not be dropped');
+  assert.equal(res605.terminals.size, 6);
+  assert.equal(res605.catchments.get(205)?.length, 1);
+  assert.equal(res605.cargoCapable.get(200), false);
+  assert.equal(res605.cargoCapable.get(201), true);
+  assert.equal(res605.cargoCapable.get(202), true);
+  assert.equal(res605.cargoCapable.get(203), undefined);
+  assert.equal(res605.cargoCapable.get(204), undefined);
+  assert.equal(res605.cargoCapable.get(205), undefined);
+
+  // Format 603 (unverified flag layout): does not trust [0,1,0,1] blindly; still accepts positive included\excluded cargo.
+  const res603 = buildBinaryCase(603, [
+    { terms: [{ flags: [0, 1, 0, 1], sets: [{ inc: ['PASSENGERS'], exc: [] }] }] }, // 200: unknown on <604
+    { terms: [{ flags: [1, 0, 1, 0], sets: [{ inc: ['BULK'], exc: [] }] }] }, // 201: positive cargo set -> true
+  ]);
+  assert.equal(res603.cargoCapable.get(200), undefined);
+  assert.equal(res603.cargoCapable.get(201), true);
+});
+
+test('shared mapdata and Cloudflare streaming validator both reject dangling roadsideStopCargo IDs regardless of JSON field order', async () => {
+  async function runStreamValidator(metaObj) {
+    const buf = Buffer.from(JSON.stringify(metaObj));
+    let pos = 0;
+    const reader = {
+      async consume(len, _err, onChunk) {
+        onChunk(buf.subarray(pos, pos + len));
+        pos += len;
+      },
+    };
+    return validateMapMetadata(reader, buf.length);
+  }
+  const baseMeta = {
+    format: 4,
+    game: 605,
+    date: '1983-11-08',
+    edgeCount: 0,
+    terrain: { w: 1, h: 1, left: 0, top: 0, shore4Bytes: 0 },
+    cities: [['C', 0, 0, 1]],
+    fac: [],
+  };
+
+  // Positive: normal field order & reversed field order both pass shared + streaming validators.
+  const validNormal = { ...baseMeta, roadsideStops: [[1, 'X', 0, 0]], roadsideStopCargo: [[1, 1]] };
+  const validReversed = { ...baseMeta, roadsideStopCargo: [[1, 1]], roadsideStops: [[1, 'X', 0, 0]] };
+  assert.equal(checkRoadsideStops(validNormal)[0].acceptsCargo, true);
+  assert.equal(checkRoadsideStops(validReversed)[0].acceptsCargo, true);
+  await runStreamValidator(validNormal);
+  await runStreamValidator(validReversed);
+
+  // Negative: dangling ID [2, 1] when only stop 1 exists (both field orders) + cargo without roadsideStops.
+  const badCases = [
+    { ...baseMeta, roadsideStops: [[1, 'X', 0, 0]], roadsideStopCargo: [[2, 1]] },
+    { ...baseMeta, roadsideStopCargo: [[2, 1]], roadsideStops: [[1, 'X', 0, 0]] },
+    { ...baseMeta, roadsideStopCargo: [[1, 1]] },
+  ];
+  for (const bad of badCases) {
+    assert.throws(() => checkRoadsideStops(bad), /车站货运能力数据损坏/);
+    await assert.rejects(() => runStreamValidator(bad), /车站货运能力数据损坏/);
+  }
 });

@@ -84,8 +84,8 @@ export async function validateMapMetadata(reader, length) {
     header: {}, facilities: { facilities: 0, industries: 0, railStations: 0, airports: 0 },
     cities: 0, roadNodes: undefined, lines: undefined,
   };
-  const fields = new Set(), structures = new Set(), facilityRefs = new Set(), catchmentRefs = new Set(), roadsideStopIds = new Set();
-  let maxStructure = -1, maxFacilityRef = -1, maxCatchmentRef = -1, maxModelRef = -1, models = 0, templateCount = 0, maxTemplateRef = -1;
+  const fields = new Set(), structures = new Set(), facilityRefs = new Set(), catchmentRefs = new Set(), stationCargoRefs = new Set(), roadsideStopIds = new Set(), roadsideStopCargoIds = new Set();
+  let maxStructure = -1, maxFacilityRef = -1, maxCatchmentRef = -1, maxStationCargoRef = -1, maxModelRef = -1, models = 0, templateCount = 0, maxTemplateRef = -1;
   const json = new JsonRecordReader(function* (json) {
     yield* json.object(function* (field) {
       uniqueField(fields, field);
@@ -182,6 +182,27 @@ export async function validateMapMetadata(reader, length) {
             maxCatchmentRef = Math.max(maxCatchmentRef, index);
           }, () => new PayloadError('车站覆盖范围数据损坏'), true);
           break;
+        case 'stationCargo':
+          yield* json.array(row => {
+            if (!Array.isArray(row) || row.length !== 2) throw new PayloadError('车站货运能力数据损坏');
+            const [index, flag] = row;
+            if (!Number.isInteger(index) || index < 0 || stationCargoRefs.has(index) || (flag !== 0 && flag !== 1)) {
+              throw new PayloadError('车站货运能力数据损坏');
+            }
+            stationCargoRefs.add(index);
+            maxStationCargoRef = Math.max(maxStationCargoRef, index);
+          }, () => new PayloadError('车站货运能力数据损坏'), true);
+          break;
+        case 'roadsideStopCargo':
+          yield* json.array(row => {
+            if (!Array.isArray(row) || row.length !== 2) throw new PayloadError('车站货运能力数据损坏');
+            const [id, flag] = row;
+            if (!Number.isSafeInteger(id) || id < 0 || roadsideStopCargoIds.has(id) || (flag !== 0 && flag !== 1)) {
+              throw new PayloadError('车站货运能力数据损坏');
+            }
+            roadsideStopCargoIds.add(id);
+          }, () => new PayloadError('车站货运能力数据损坏'), true);
+          break;
         case 'roadsideStops':
           yield* json.array(row => {
             if (!Array.isArray(row) || row.length < 4 || row.length > 260) throw new PayloadError('路边站牌数据损坏');
@@ -215,6 +236,10 @@ export async function validateMapMetadata(reader, length) {
   json.finish();
   if (!fields.has('cities') || !fields.has('fac') || maxFacilityRef >= result.facilities.facilities) throw badFacility();
   if (maxCatchmentRef >= result.facilities.facilities) throw new PayloadError('车站覆盖范围数据损坏');
+  if (maxStationCargoRef >= result.facilities.facilities) throw new PayloadError('车站货运能力数据损坏');
+  for (const id of roadsideStopCargoIds) {
+    if (!roadsideStopIds.has(id)) throw new PayloadError('车站货运能力数据损坏');
+  }
   if (maxModelRef >= models) throw badModels();
   if (maxTemplateRef >= templateCount) throw corrupt();
   if (maxStructure >= result.header.edgeCount) throw new PayloadError('地图桥隧数据损坏');

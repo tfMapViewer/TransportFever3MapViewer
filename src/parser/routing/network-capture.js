@@ -62,7 +62,7 @@ function readSignals(objects, { version, tables, idSlots, counts, ents, edgeAt, 
 export function collectNetwork(lines, ctx) {
   const { tables, idSlots, ents, names, size, U, F, B, version, streetPairs, railSignals, counts, lineType } =
     ctx;
-  const { groups = new Map(), terminals = new Map(), catchments = new Map() } = readStations(lines, ctx) || {};
+  const { groups = new Map(), terminals = new Map(), catchments = new Map(), cargoCapable = new Map() } = readStations(lines, ctx) || {};
   const wantedNodes = new Set([...terminals.values()].flat());
   const slots = idSlots(3),
     networks = new Map();
@@ -220,10 +220,15 @@ export function collectNetwork(lines, ctx) {
     const captured = [];
     for (const [groupId, members] of groups) {
       const circles = [];
+      let sawCargoTrue = false, sawCargoUnknown = false;
       for (const stationId of members) {
         const list = catchments.get(stationId);
         if (list?.length) circles.push(...list);
+        const cap = cargoCapable.get(stationId);
+        if (cap === true) sawCargoTrue = true;
+        else if (cap !== false) sawCargoUnknown = true;
       }
+      const acceptsCargo = sawCargoTrue ? true : (!sawCargoUnknown && members.length > 0 ? false : undefined);
       let pos = boxes?.get(groupId);
       if (!pos && !circles.length) {
         for (const stationId of members) {
@@ -243,6 +248,7 @@ export function collectNetwork(lines, ctx) {
         name: names.of(groupId) || '',
         pos,
         circles,
+        ...(acceptsCargo !== undefined && { acceptsCargo }),
       });
     }
     if (captured.length) ctx.onStationCatchments(captured);

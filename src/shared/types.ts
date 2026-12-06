@@ -99,6 +99,7 @@ export interface RoadsideStopRecord {
   x: number;
   y: number;
   catchment?: StationCatchment[];
+  acceptsCargo?: boolean;
 }
 
 export interface FacilityRecord {
@@ -113,6 +114,7 @@ export interface FacilityRecord {
   plots?: PlotRing[];
   plotSurfaces?: Record<number, PlotSurfaceId>;
   catchment?: StationCatchment[];
+  acceptsCargo?: boolean;
   entityId?: number;
   baseResource?: true;
 }

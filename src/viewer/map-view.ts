@@ -148,6 +148,7 @@ export interface MapPoint {
   plots?: PlotRing[];
   plotSurfaces?: Record<number, PlotSurfaceId>;
   catchment?: StationCatchment[];
+  acceptsCargo?: boolean;
   entityId?: number;
   baseResource?: true;
   city?: boolean;
@@ -549,6 +550,7 @@ export function buildPoints(map: MapData, dictionary?: ResourceDictionary | null
         roadsideStop: true,
         path: 'stations/street/roadside_stop.con',
         ...(stop.catchment?.length && { catchment: stop.catchment }),
+        ...(typeof stop.acceptsCargo === 'boolean' && { acceptsCargo: stop.acceptsCargo }),
       });
     }
   }
