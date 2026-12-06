@@ -345,9 +345,12 @@ test('rapid replacements coalesce main-thread temp sweeps and recover from sweep
     page.on('dialog', dialog => dialog.accept());
     await page.goto(base);
     await page.setInputFiles('#file', fakeSave('1.sav'));
+    // A selection replaced before its worker starts has no temporary files to sweep.
+    await page.waitForFunction(() => window.workerCount === 1);
     await page.setInputFiles('#file', fakeSave('2.sav'));
     await page.waitForFunction(() => window.sweeps.length === 1);
     await page.setInputFiles('#file', fakeSave('3.sav'));
+    await page.waitForFunction(() => window.workerCount === 3);
     await page.setInputFiles('#file', fakeSave('4.sav'));
     await page.waitForTimeout(350);
     assert.equal(await page.evaluate(() => window.sweeps.length), 1);
