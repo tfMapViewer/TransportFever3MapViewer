@@ -12,14 +12,21 @@
 <header class="top">
   <a class="brand" href="/" aria-label="狂热运输3存档查看器" data-link><img src="/favicon.svg" width="26" height="26" alt=""><span>狂热运输3存档查看器</span></a>
   <div id="viewer-heading" hidden>
-    <div class="map-heading-text">
-      <h1 id="v-title" dir="auto"></h1>
-      <p id="v-summary" class="muted" aria-hidden="true"></p>
-    </div>
-    <button class="btn" id="meta-toggle" type="button" aria-controls="map-details" aria-expanded="false">详情</button>
-    <div id="map-details" class="glass">
-      <p id="v-full-title" dir="auto"></p>
-      <div id="v-meta" class="muted"></div>
+    <button class="header-card-btn" id="meta-toggle" type="button" aria-controls="map-details" aria-expanded="false">
+      <span class="map-heading-text">
+        <span id="v-title" role="heading" aria-level="1" dir="auto"></span>
+        <span id="v-summary" class="muted"></span>
+      </span>
+      <span class="hc-chevron" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </span>
+    </button>
+    <div id="map-details" class="glass dossier-card" aria-label="地图详细信息">
+      <div class="dossier-head">
+        <p id="v-full-title" dir="auto"></p>
+        <div id="v-head-actions" class="dossier-head-actions"></div>
+      </div>
+      <div id="v-meta"></div>
     </div>
   </div>
   <div class="top-actions">

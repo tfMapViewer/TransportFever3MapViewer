@@ -17,7 +17,7 @@ import {
 import type { ApiError } from './api.ts';
 import type { SaveInput, SaveLoadCallbacks, SaveLoadTask } from './save-loader.ts';
 import type { LeaderboardResponse, PublicMapRecord } from '../shared/types.ts';
-import type { ViewerController } from '../viewer/viewer-page.ts';
+import type { ViewerController, MapHeadingOptions } from '../viewer/viewer-page.ts';
 
 const language = $<HTMLSelectElement>('#site-language');
 language.add(new Option('简体中文', 'zh-CN'));
@@ -128,6 +128,7 @@ function loadViewer(): Promise<ViewerController> {
     viewerInstance = mod.createViewerController({
       showPage,
       setMapHeading,
+      closeMapDetails: () => changeHeaderDisclosure($('#meta-toggle'), false),
       showError,
       navigate,
       route,
@@ -173,6 +174,7 @@ function changeHeaderDisclosure(button: HTMLElement, expanded: boolean): void {
 }
 for (const { button, panel } of headerDisclosures) {
   button.onclick = () => {
+    if ((button as HTMLButtonElement).disabled) return;
     changeHeaderDisclosure(button, button.getAttribute('aria-expanded') !== 'true');
   };
   document.addEventListener('click', e => {
@@ -189,12 +191,27 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
 });
 
-function setMapHeading(title: string, summary = '', notes: HTMLElement[] = []): void {
-  $('#v-title').textContent = title;
+function setMapHeading(title: string, options?: string | MapHeadingOptions, notes: HTMLElement[] = []): void {
+  const titleEl = $('#v-title');
+  titleEl.textContent = title;
+  titleEl.title = title;
   $('#v-full-title').textContent = title;
-  $('#v-summary').textContent = summary;
-  $('#v-meta').replaceChildren(summary, ...notes);
-  $('#meta-toggle').hidden = !summary;
+  const toggle = $<HTMLButtonElement>('#meta-toggle');
+  if (!options || typeof options === 'string') {
+    const summary = options || '';
+    $('#v-summary').textContent = summary;
+    $('#v-head-actions').replaceChildren();
+    $('#v-meta').replaceChildren(summary, ...notes);
+    toggle.disabled = !summary;
+    if (!summary) changeHeaderDisclosure(toggle, false);
+    return;
+  }
+  const { summary = [], meta = [], headActions = [], expandable = true } = options;
+  $('#v-summary').replaceChildren(...summary);
+  $('#v-head-actions').replaceChildren(...headActions);
+  $('#v-meta').replaceChildren(...meta);
+  toggle.disabled = !expandable;
+  if (!expandable) changeHeaderDisclosure(toggle, false);
 }
 
 // ---- leaderboard

@@ -12,6 +12,7 @@ const messages: Record<string, string> = {
   "道路节点数据损坏": "Road nodes are corrupt.",
   "地图道口数据损坏": "Level crossing data is corrupt.",
   "地图资源包信息损坏": "Map resource package data is corrupt.",
+  "地图生成设置数据损坏": "Map generation settings are corrupt.",
   "地图设施标识损坏": "Facility identifiers are corrupt.",
   "地图模型数据损坏": "Map model data is corrupt.",
   "车站覆盖范围数据损坏": "Station catchment data is corrupt.",

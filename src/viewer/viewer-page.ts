@@ -13,7 +13,6 @@ import {
   mine,
   overlay,
   ownerControls,
-  statLine,
   toast,
   validTitle,
   voteButtons,
@@ -29,6 +28,7 @@ import { loadCatalog } from './assets.ts';
 import { menuAssets, infrastructureLabel } from './infrastructure.ts';
 import { climates } from './climates.ts';
 import { loadResourceLanguage } from './resource-names.ts';
+import { buildMapHeading, buildSharedHeadingContext } from './map-header-card.ts';
 import { createLinePanel } from './line-panel.ts';
 import type { LinePanelController, StationLookupTarget } from './line-panel.ts';
 import { buildPlaceDirectory, placeDisplayName } from './place-directory.ts';
@@ -84,9 +84,17 @@ declare global {
   }
 }
 
+export interface MapHeadingOptions {
+  summary?: Node[];
+  meta?: Node[];
+  headActions?: HTMLElement[];
+  expandable?: boolean;
+}
+
 export interface ViewerHost {
   showPage(id: string): void;
-  setMapHeading(title: string, summary?: string, notes?: HTMLElement[]): void;
+  setMapHeading(title: string, options?: string | MapHeadingOptions, notes?: HTMLElement[]): void;
+  closeMapDetails(): void;
   showError(title: string, text: string): void;
   navigate(path: string, replace?: boolean, state?: unknown): void;
   route(): void;
@@ -1962,11 +1970,19 @@ export function createViewerController(host: ViewerHost): ViewerController {
     }
     overlay();
     const s = summarize(local.map);
-    host.setMapHeading(local.name,
-      (local.remote ? ui('Mod Hub 预览', 'Mod Hub preview') : ui('本地预览', 'Local preview'))
-        + (s.date ? ui(` · 游戏日期 ${fmtDate(s.date + 'T12:00:00')}`, ` · Game date ${fmtDate(s.date + 'T12:00:00')}`) : '')
-        + ` · ${statLine(s)} · ${s.widthKm}×${s.heightKm} km`,
-      readingNotes(local.map),
+    host.setMapHeading(
+      local.name,
+      buildMapHeading({
+        kind: local.remote ? 'modhub' : 'local',
+        title: local.name,
+        stats: s,
+        map: local.map,
+        notes: readingNotes(local.map),
+        locale,
+        fmtDate,
+        onToast: toast,
+        onClose: () => host.closeMapDetails(),
+      }),
     );
     if (view.map !== local.map) {
       const largest = local.map.cities.reduce((best, city) => !best || city.buildings > best.buildings ? city : best, null as (typeof local.map.cities)[number] | null);
@@ -2267,17 +2283,23 @@ export function createViewerController(host: ViewerHost): ViewerController {
   };
 
   // ---- shared map page
-  function renderSharedHeader(m: PublicMapRecord, openShare = false): void {
+  function renderSharedHeading(m: PublicMapRecord, map: MapData | null = view.map): void {
     if (location.pathname !== '/m/' + m.id) return;
     document.title = m.title + ui(' · 狂热运输3存档查看器', ' · Transport Fever 3 Save Viewer');
-    const summary = [
-      m.author && ui('作者 ', 'By ') + m.author,
-      ui(fmtDate(m.createdAt) + ' 发布', 'Published ' + fmtDate(m.createdAt)),
-      m.stats.date && ui('游戏日期 ', 'Game date ') + fmtDate(m.stats.date + 'T12:00:00'),
-      statLine(m.stats),
-      `${m.stats.widthKm}×${m.stats.heightKm} km`,
-    ].filter(Boolean).join(' · ');
-    host.setMapHeading(m.title, summary, readingNotes(view.map));
+    host.setMapHeading(
+      m.title,
+      buildMapHeading(buildSharedHeadingContext(m, map, readingNotes(map), {
+        locale,
+        fmtDate,
+        onToast: toast,
+        onClose: () => host.closeMapDetails(),
+      })),
+    );
+  }
+
+  function renderSharedHeader(m: PublicMapRecord, openShare = false): void {
+    if (location.pathname !== '/m/' + m.id) return;
+    renderSharedHeading(m, view.map);
     $('#v-actions').replaceChildren(
       voteButtons(m),
       ...(mine.get(m.id) ? ownerControls(m, () => renderSharedHeader(m), host.navigate) : []),
@@ -2334,7 +2356,7 @@ export function createViewerController(host: ViewerHost): ViewerController {
       }
       shareUrlInput.value = shareUrl(id);
       viewedMap(id);
-      $('#v-meta').append(...readingNotes(map));
+      renderSharedHeading(m, map);
     } catch (err: unknown) {
       if (ticket !== host.getViewingTicket()) return;
       if ((err as ApiError)?.status === 404) {

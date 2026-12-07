@@ -15,9 +15,11 @@ import type {
   FacilityRecord,
   FacilitySlot,
   MapData,
+  MapGenerationSettings,
   MapSummary,
   ModelInstance,
   NetworkEdge,
+  PackageMetadata,
   PlotRing,
   PlotSurfaceId,
   RoadsideStopRecord,
@@ -61,6 +63,9 @@ export interface SerializedMeta {
   models?: string[];
   instances?: ModelInstance[];
   packages?: string[];
+  packageDetails?: [id: string, title?: string, provider?: string][];
+  generation?: MapGenerationSettings;
+  population?: number;
   facilityRefs?: [number, number | null, ...true[]][];
   stationCatchments?: [number, ...StationCatchment[]][];
   stationCargo?: [number, 0 | 1][];
@@ -166,6 +171,27 @@ export async function encodeMap(map: MapData, extra: EncodeMapExtra = {}): Promi
     instances: map.instances || [],
   };
   if (map.packages) meta.packages = map.packages;
+  if (map.packageDetails?.length) {
+    const details: [string, string?, string?][] = [];
+    let hasExtra = false;
+    for (const p of map.packageDetails) {
+      if (!p.id || p.id.length > 256) continue;
+      const title = p.title?.trim() ? p.title.slice(0, 256) : '';
+      const provider = p.provider?.trim() ? p.provider.slice(0, 64) : '';
+      if (title || provider) hasExtra = true;
+      if (provider) details.push([p.id, title, provider]);
+      else if (title) details.push([p.id, title]);
+      else details.push([p.id]);
+    }
+    if (hasExtra && details.length) meta.packageDetails = details;
+  }
+  if (map.generation) {
+    const gen = sanitizeGeneration(map.generation);
+    if (gen) meta.generation = gen;
+  }
+  if (Number.isSafeInteger(map.population) && map.population! >= 0 && map.population! <= 1_000_000_000) {
+    meta.population = map.population;
+  }
   // Sparse references keep ordinary maps and earlier v4 facility rows compact.
   const refs: [number, number | null, ...true[]][] = [];
   map.fac.forEach((f, i) => {
@@ -252,6 +278,97 @@ export async function encodeMap(map: MapData, extra: EncodeMapExtra = {}): Promi
 }
 
 const round = (v: number): number => Math.round(v * 10) / 10;
+
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+function sanitizeGeneration(input: MapGenerationSettings): MapGenerationSettings | undefined {
+  const out: MapGenerationSettings = {};
+  if (typeof input.seed === 'string' && input.seed.length > 0 && input.seed.length <= 256 && !CONTROL_CHAR_RE.test(input.seed)) {
+    out.seed = input.seed;
+  }
+  if (typeof input.climate === 'string' && input.climate.length > 0 && input.climate.length <= 256 && !CONTROL_CHAR_RE.test(input.climate)) {
+    out.climate = input.climate;
+  }
+  if (Number.isInteger(input.mapSize) && input.mapSize! >= 1 && input.mapSize! <= 8) out.mapSize = input.mapSize;
+  if (Number.isInteger(input.mapFormat) && input.mapFormat! >= 1 && input.mapFormat! <= 5) out.mapFormat = input.mapFormat;
+  if (Number.isInteger(input.townDensity) && input.townDensity! >= 1 && input.townDensity! <= 5) out.townDensity = input.townDensity;
+  if (Number.isInteger(input.industryDensity) && input.industryDensity! >= 1 && input.industryDensity! <= 5) out.industryDensity = input.industryDensity;
+  if (Number.isInteger(input.startYear) && input.startYear! >= 1800 && input.startYear! <= 2200) out.startYear = input.startYear;
+  if (typeof input.nameList === 'string' && input.nameList.length > 0 && input.nameList.length <= 256 && !CONTROL_CHAR_RE.test(input.nameList)) {
+    out.nameList = input.nameList;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+const GENERATION_KEYS = new Set([
+  'seed', 'climate', 'mapSize', 'mapFormat', 'townDensity', 'industryDensity', 'startYear', 'nameList',
+]);
+
+export function checkGenerationMetadata(value: unknown): MapGenerationSettings | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new PayloadError('地图生成设置数据损坏');
+  const raw = value as Record<string, unknown>;
+  for (const key of Object.keys(raw)) {
+    if (!GENERATION_KEYS.has(key)) throw new PayloadError('地图生成设置数据损坏');
+  }
+  const out: MapGenerationSettings = {};
+  const strField = (k: 'seed' | 'climate' | 'nameList') => {
+    if (raw[k] === undefined) return;
+    const v = raw[k];
+    if (typeof v !== 'string' || v.length === 0 || v.length > 256 || CONTROL_CHAR_RE.test(v)) {
+      throw new PayloadError('地图生成设置数据损坏');
+    }
+    out[k] = v;
+  };
+  const intField = (k: 'mapSize' | 'mapFormat' | 'townDensity' | 'industryDensity' | 'startYear', min: number, max: number) => {
+    if (raw[k] === undefined) return;
+    const v = raw[k];
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) {
+      throw new PayloadError('地图生成设置数据损坏');
+    }
+    out[k] = v;
+  };
+  strField('seed');
+  strField('climate');
+  intField('mapSize', 1, 8);
+  intField('mapFormat', 1, 5);
+  intField('townDensity', 1, 5);
+  intField('industryDensity', 1, 5);
+  intField('startYear', 1800, 2200);
+  strField('nameList');
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function checkPackageDetails(value: unknown): PackageMetadata[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 4096) throw new PayloadError('地图资源包信息损坏');
+  const out: PackageMetadata[] = [];
+  for (const row of value) {
+    if (!Array.isArray(row) || row.length < 1 || row.length > 3) throw new PayloadError('地图资源包信息损坏');
+    const [id, title, provider] = row;
+    if (typeof id !== 'string' || !id || id.length > 256 || CONTROL_CHAR_RE.test(id)) throw new PayloadError('地图资源包信息损坏');
+    if (title !== undefined && (typeof title !== 'string' || title.length > 256 || CONTROL_CHAR_RE.test(title))) {
+      throw new PayloadError('地图资源包信息损坏');
+    }
+    if (provider !== undefined && (typeof provider !== 'string' || provider.length > 64 || CONTROL_CHAR_RE.test(provider))) {
+      throw new PayloadError('地图资源包信息损坏');
+    }
+    out.push({
+      id,
+      ...(title ? { title } : {}),
+      ...(provider ? { provider } : {}),
+    });
+  }
+  return out.length ? out : undefined;
+}
+
+export function checkPopulation(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 1_000_000_000) {
+    throw new PayloadError('地图数据损坏');
+  }
+  return value;
+}
 
 export function parseMapMetadata(bytes: Uint8Array): SerializedMeta {
   try { return JSON.parse(new TextDecoder().decode(bytes)) as SerializedMeta; }
@@ -502,6 +619,9 @@ export async function decodeMap(bytes: Uint8Array, {verifyNetwork=false, loadCac
     if (row.length === 4) (edges[index] as unknown[]).push(from, to);
   }
   const { roadNodes, crossings } = checkRoadMetadata(meta, meta.roadNodes === undefined ? 0 : edges.reduce((count, e) => count + Number(!e[0] && !e[9]), 0));
+  const generation = checkGenerationMetadata(meta.generation);
+  const packageDetails = checkPackageDetails(meta.packageDetails);
+  const population = checkPopulation(meta.population);
   const refs = checkFacilityRefs(meta);
   const catchments = checkStationCatchments(meta);
   const stationCargo = checkStationCargo(meta);
@@ -509,6 +629,9 @@ export async function decodeMap(bytes: Uint8Array, {verifyNetwork=false, loadCac
   const routes = loadCachedRoutes && meta.routeDoc !== undefined ? unpackRouteDocument(meta.routeDoc) : undefined;
   return {
     ...(meta.packages && { packages: meta.packages }),
+    ...(packageDetails && { packageDetails }),
+    ...(generation && { generation }),
+    ...(population !== undefined && { population }),
     version: meta.game,
     date: meta.date,
     sourceSha256: meta.sourceSha256,

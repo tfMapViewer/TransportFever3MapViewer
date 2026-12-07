@@ -1,7 +1,7 @@
 import { PayloadError } from '../dist/node/shared/map-compression.js';
 import {
-  checkMapMetadataHeader, checkPlots, checkRoadMetadata, checkStructure, countFacility, readFacilityRef,
-  validCrossing, validTownBlock,
+  checkGenerationMetadata, checkMapMetadataHeader, checkPackageDetails, checkPlots, checkPopulation,
+  checkRoadMetadata, checkStructure, countFacility, readFacilityRef, validCrossing, validTownBlock,
 } from '../dist/node/shared/mapdata.js';
 import { NETWORK_FACT_TABLES, networkFactsValidator } from '../dist/node/shared/network-facts.js';
 import { packedRouteValidator } from '../dist/node/shared/route-data.js';
@@ -224,6 +224,12 @@ export async function validateMapMetadata(reader, length) {
             result.header[field] = value;
           } else if (field === 'packages') {
             checkRoadMetadata({ packages: value }, 0);
+          } else if (field === 'packageDetails') {
+            checkPackageDetails(value);
+          } else if (field === 'generation') {
+            checkGenerationMetadata(value);
+          } else if (field === 'population') {
+            checkPopulation(value);
           }
         }
       }

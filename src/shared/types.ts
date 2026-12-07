@@ -210,8 +210,28 @@ export interface RouteDocument {
   lines: RouteLine[];
 }
 
+export interface MapGenerationSettings {
+  seed?: string;
+  climate?: string;
+  mapSize?: number;
+  mapFormat?: number;
+  townDensity?: number;
+  industryDensity?: number;
+  startYear?: number;
+  nameList?: string;
+}
+
+export interface PackageMetadata {
+  id: string;
+  title?: string;
+  provider?: string;
+}
+
 export interface MapData {
   packages?: string[];
+  packageDetails?: PackageMetadata[];
+  generation?: MapGenerationSettings;
+  population?: number;
   sourceSha256?: string;
   sourceName?: string | null;
   version: number;

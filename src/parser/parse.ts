@@ -20,8 +20,10 @@ import type {
   CrossingRecord,
   FacilityRecord,
   FacilitySlot,
+  MapGenerationSettings,
   ModelInstance,
   NetworkEdge,
+  PackageMetadata,
   ParsedMap,
   ParseOptions,
   ParseProgressCallback,
@@ -298,29 +300,49 @@ export async function collectSave(
   }
   const warnings: string[] = [];
   // The package vector follows the Lua settings table in the save header.
-  // Each row has five counted strings (ID, provider, reference, title, URL) and a version.
-  function readPackages(): string[] | undefined {
+  // Each row has five counted strings (ID, provider, reference, title, URL) and severityRemove.
+  function readPackages(): { packages: string[]; packageDetails?: PackageMetadata[]; end: number } | undefined {
     let pos: number;
     try { pos = table(36); } catch (err) { if (err !== invalidLua) throw err; return undefined; }
     const count = U(pos), packages: string[] = [];
+    const details: PackageMetadata[] = [];
+    const seen = new Set<string>();
+    let hasMeta = false;
     if (pos + 4 > size || count > 4096) return undefined;
     pos += 4;
     for (let i = 0; i < count; i++) {
       const id = text(pos, 256);
       if (!id || !id[0]) return undefined;
-      packages.push(id[0]);
       pos = id[1];
+      let provider = '', title = '';
       for (let j = 0; j < 4; j++) {
         const length = U(pos);
         if (pos + 4 + length > size) return undefined;
+        if (j === 0 && length > 0 && length <= 64) {
+          provider = text(pos, 64)?.[0].trim() || '';
+        } else if (j === 2 && length > 0 && length <= 256) {
+          title = text(pos, 256)?.[0].trim() || '';
+        }
         pos += 4 + length;
       }
       if (pos + 4 > size) return undefined;
       pos += 4;
+      if (!seen.has(id[0])) {
+        seen.add(id[0]);
+        packages.push(id[0]);
+        if (title || provider) hasMeta = true;
+        details.push({
+          id: id[0],
+          ...(title && { title }),
+          ...(provider && { provider }),
+        });
+      }
     }
-    return [...new Set(packages)];
+    return { packages, ...(hasMeta && { packageDetails: details }), end: pos };
   }
-  const packages = readPackages();
+  const packageHeader = readPackages();
+  const packages = packageHeader?.packages;
+  const packageDetails = packageHeader?.packageDetails;
 
   progress('正在读取地形', 0.5);
   const grids: { cols: number; rows: number; level: number }[] = [];
@@ -395,7 +417,7 @@ export async function collectSave(
   progress('正在读取轨道和道路', 0.56);
   // Each resource table is a counted list of (namespace, path, index).
   // Edge records store a structure kind and an index into the corresponding table.
-  function resourceTable(suffix: string, maxCount = 4096): Map<number, string> {
+  function locateResourceTable(suffix: string, maxCount = 4096): { ids: Map<number, string>; start: number } {
     const limit = Math.min(size, 1 << 26);
     for (const dot of hits(46, 0, limit)) {
       if (!eq(dot, suffix)) continue;
@@ -414,10 +436,11 @@ export async function collectSave(
         ids.set(index, scope[0] ? scope[0] + '::/' + path[0] : path[0]);
         p = path[1] + 4;
       }
-      if (ids.size === count) return ids;
+      if (ids.size === count) return { ids, start: first - 12 };
     }
-    return new Map();
+    return { ids: new Map(), start: -1 };
   }
+  const resourceTable = (suffix: string, maxCount = 4096): Map<number, string> => locateResourceTable(suffix, maxCount).ids;
   const bridges = resourceTable('.bridge'), tunnels = resourceTable('.tunnel'), crossingTypes = resourceTable('.rcr');
   function edge(p: number): ParsedEdgeRecord | undefined {
     if (p < 0 || p + 100 >= size || !U(p) || U(p) > 16777215 || !U(p + 4) || U(p + 4) > 16777215 || U(p) === U(p + 4)) return undefined;
@@ -621,7 +644,10 @@ export async function collectSave(
   let boxHeader: number | undefined;
   const positions = ents && names ? componentPositions(store, typeCounts(ents), U, hits, version === 568 && constructions?.type === 38 ? 22 : 16) : undefined;
   progress('正在读取建筑', 0.77);
-  const { buildings, models, instances, simplified } = readPlacedRecords(!!names);
+  const { buildings, models, instances, simplified, modelTableStart } = readPlacedRecords(!!names);
+  const generation = readGenerationSettings(packageHeader?.end, modelTableStart);
+  const rawStartYear = U(8), rawPop = U(32) | 0;
+  const population = rawStartYear >= 1800 && rawStartYear <= 2200 && rawPop >= 0 && rawPop < 100_000_000 ? rawPop : undefined;
   let located: CityRecord[] | null = null;
   const placed = linked ? linked.map(([c]) => c) : cons;
   if (!names) warnings.push('未能读取城市和设施名称');
@@ -738,6 +764,9 @@ export async function collectSave(
   progress('简化地图采集完成', .97);
   return {
     ...(packages && { packages }),
+    ...(packageDetails && { packageDetails }),
+    ...(generation && { generation }),
+    ...(population !== undefined && { population }),
     sourceSha256,
     version,
     date,
@@ -988,6 +1017,212 @@ export async function collectSave(
     return block.every(Number.isFinite) ? (block.map(n => Math.round(n * 10) / 10) as TownBlock) : null;
   }
 
+  function readMapSeedBackward(tableStart: number): string | undefined {
+    if (tableStart < 9) return undefined;
+    const maxLen = Math.min(256, tableStart - 9);
+    for (let len = 1; len <= maxLen; len++) {
+      const lenPos = tableStart - len - 4;
+      const initVer = U(lenPos - 4);
+      if (U(lenPos) !== len || initVer < 400 || initVer > version) continue;
+      if (B(lenPos - 5) > 1) continue; // u8 flag before initVersion
+      const decoded = text(lenPos, 256);
+      if (decoded && decoded[1] === tableStart && decoded[0].length > 0) return decoded[0];
+    }
+    return undefined;
+  }
+
+  function readBaseModParams(tablePos: number, out: MapGenerationSettings): void {
+    fields(tablePos, (key, valPos) => {
+      if (typeof key !== 'string' || U(valPos) !== 2) return;
+      const num = readValue(valPos)[0];
+      if (typeof num !== 'number' || !Number.isInteger(num)) return;
+      if (key === 'map.size' && num >= 1 && num <= 8) out.mapSize = num;
+      else if (key === 'map.format' && num >= 1 && num <= 5) out.mapFormat = num;
+      else if (key === 'locations.towns.frequency' && num >= 1 && num <= 5) out.townDensity = num;
+      else if (key === 'locations.industry.initialIndustryDensity' && num >= 1 && num <= 5) out.industryDensity = num;
+    });
+  }
+
+  // Sequential walk from readPackages() end through SavegameInfo metadata,
+  // matching LoadSavegameInfo (stats branches at format < 591 and >= 595)
+  // straight to configDict with zero string searching.
+  function walkToConfigDict(packagesEnd: number): number | undefined {
+    let p = packagesEnd;
+    if (p < 36 || p + 13 > size) return undefined;
+    const shotFlag = B(p);
+    if (shotFlag > 1) return undefined;
+    p += 1;
+    const shotW = U(p), shotH = U(p + 4), shotBytes = U(p + 8);
+    if (shotW > 16384 || shotH > 16384 || shotBytes > 64 * 1024 * 1024 || p + 12 + shotBytes > size) return undefined;
+    p += 12 + shotBytes;
+    p += 92;
+    if (p + 4 > size) return undefined;
+    const n1 = U(p);
+    if (n1 > 1_000_000 || p + 4 + n1 * 8 > size) return undefined;
+    p += 4 + n1 * 8;
+    p += 88 + (version < 591 ? 8 : 0);
+    if (p + 4 > size) return undefined;
+    const n2 = U(p);
+    if (n2 > 1_000_000) return undefined;
+    p += 4;
+    for (let i = 0; i < n2; i++) {
+      if (p + 4 > size) return undefined;
+      const len = U(p);
+      if (len > 4096 || p + 8 + len > size) return undefined;
+      p += 8 + len;
+    }
+    p += 20 + (version >= 595 ? 4 : 0);
+    if (p + 4 > size) return undefined;
+    const nMods = U(p);
+    if (nMods > 4096) return undefined;
+    p += 4;
+    for (let i = 0; i < nMods; i++) {
+      if (p + 4 > size) return undefined;
+      const len = U(p);
+      if (len > 512 || p + 4 + len > size) return undefined;
+      p += 4 + len;
+    }
+    return p < size ? p : undefined;
+  }
+
+  function tryStructuredConfigChain(configStart: number, modelTableStart: number, allowEmptyConfig = false): MapGenerationSettings | undefined {
+    if (configStart < 36 || configStart + 4 > size) return undefined;
+    const configCount = U(configStart);
+    if ((!allowEmptyConfig && configCount < 1) || configCount > 64) return undefined;
+    let p = configStart + 4;
+    const config = new Map<string, string>();
+    for (let i = 0; i < configCount; i++) {
+      const k = text(p, 128);
+      if (!k || !k[0]) return undefined;
+      const v = text(k[1], 4096);
+      if (!v) return undefined;
+      config.set(k[0], v[0]);
+      p = v[1];
+    }
+    if (p + 4 > size) return undefined;
+    const nsCount = U(p);
+    if (nsCount > 4096) return undefined;
+    p += 4;
+    let baseTablePos = -1;
+    for (let i = 0; i < nsCount; i++) {
+      const ns = text(p, 256);
+      if (!ns) return undefined;
+      if (ns[0] === '' || ns[0] === 'base') baseTablePos = ns[1];
+      try { p = table(ns[1]); } catch (err) { if (err !== invalidLua) throw err; return undefined; }
+    }
+    const missionScope = text(p, 256);
+    if (!missionScope) return undefined;
+    const missionName = text(missionScope[1], 256);
+    if (!missionName || missionName[1] + 9 > size) return undefined;
+    const flag = B(missionName[1]);
+    if (flag > 1) return undefined;
+    const initVer = U(missionName[1] + 1);
+    if (initVer < 400 || initVer > version) return undefined;
+    const seed = text(missionName[1] + 5, 256);
+    if (!seed) return undefined;
+    if (modelTableStart > 0 && seed[1] !== modelTableStart) return undefined;
+
+    const out: MapGenerationSettings = {};
+    if (seed[0]) out.seed = seed[0];
+    const climate = config.get('climate');
+    if (climate && climate.endsWith('.clima')) out.climate = climate.replace(/^(?:base::|::)?\/+/, '');
+    const nameList = config.get('nameList');
+    if (nameList && nameList.endsWith('.names')) out.nameList = nameList.replace(/^(?:base::|::)?\/+/, '');
+    if (baseTablePos >= 0) readBaseModParams(baseTablePos, out);
+    return out;
+  }
+
+  function findPlainPairValue(key: string, from: number, to: number, suffix: string): { keyPos: number; value: string } | undefined {
+    const firstByte = key.charCodeAt(0);
+    for (const pos of hits(firstByte, from, to)) {
+      if (pos < 4 || pos + key.length + 4 > to) continue;
+      if (U(pos - 4) !== key.length || !eq(pos, key)) continue;
+      const decoded = text(pos + key.length, 256);
+      if (!decoded || !decoded[0].endsWith(suffix)) continue;
+      return { keyPos: pos - 4, value: decoded[0].replace(/^(?:base::|::)?\/+/, '') };
+    }
+    return undefined;
+  }
+
+  function findHeaderLuaInt(key: string, from: number, to: number, min: number, max: number): number | undefined {
+    const firstByte = key.charCodeAt(0);
+    for (const pos of hits(firstByte, from, to)) {
+      if (pos < 8 || pos + key.length + 12 > to) continue;
+      if (U(pos - 4) !== key.length || U(pos - 8) !== 3 || !eq(pos, key)) continue;
+      const valPos = pos + key.length;
+      if (U(valPos) !== 2) continue;
+      tmp.setUint32(0, U(valPos + 4), true);
+      tmp.setUint32(4, U(valPos + 8), true);
+      const val = tmp.getFloat64(0, true);
+      if (Number.isInteger(val) && val >= min && val <= max) return val;
+    }
+    return undefined;
+  }
+
+  function readGenerationSettings(packagesEnd: number | undefined, modelTableStart: number): MapGenerationSettings | undefined {
+    const out: MapGenerationSettings = {};
+    const headerStartYear = U(8);
+    if (headerStartYear >= 1800 && headerStartYear <= 2200) out.startYear = headerStartYear;
+    // Primary path: zero-scan sequential walk from readPackages() end through SavegameInfo.
+    if (packagesEnd !== undefined) {
+      const configStart = walkToConfigDict(packagesEnd);
+      if (configStart !== undefined) {
+        const sequential = tryStructuredConfigChain(configStart, modelTableStart, true);
+        if (sequential) {
+          Object.assign(out, sequential);
+          return Object.keys(out).length ? out : undefined;
+        }
+      }
+    }
+    const scanFrom = Math.max(36, packagesEnd ?? 36);
+    const scanTo = modelTableStart > scanFrom ? modelTableStart : Math.min(size, scanFrom + (1 << 22));
+    if (scanTo > scanFrom) {
+      // Secondary structural fallback for synthetic or non-standard header preambles.
+      const climateHit = findPlainPairValue('climate', scanFrom, scanTo, '.clima');
+      if (climateHit) {
+        let pairStart = climateHit.keyPos;
+        let structured: MapGenerationSettings | undefined;
+        for (let step = 0; step < 32; step++) {
+          structured = tryStructuredConfigChain(pairStart - 4, modelTableStart);
+          if (structured) break;
+          // Walk backwards one [str key, str val] pair
+          let prevVal = -1;
+          for (let n = 0; n <= 256 && pairStart - 4 - n >= scanFrom; n++) {
+            const q = pairStart - 4 - n;
+            if (U(q) === n && text(q, 256)?.[1] === pairStart) { prevVal = q; break; }
+          }
+          if (prevVal < 0) break;
+          let prevKey = -1;
+          for (let n = 1; n <= 128 && prevVal - 4 - n >= scanFrom; n++) {
+            const q = prevVal - 4 - n;
+            if (U(q) === n && text(q, 128)?.[1] === prevVal) { prevKey = q; break; }
+          }
+          if (prevKey < 0) break;
+          pairStart = prevKey;
+        }
+        if (structured) {
+          Object.assign(out, structured);
+          return Object.keys(out).length ? out : undefined;
+        }
+        out.climate = climateHit.value;
+      }
+      // Last-resort fallback for minimal synthetic saves.
+      const seed = readMapSeedBackward(modelTableStart);
+      if (seed) out.seed = seed;
+      const nameList = findPlainPairValue('nameList', scanFrom, scanTo, '.names');
+      if (nameList) out.nameList = nameList.value;
+      const mapSize = findHeaderLuaInt('map.size', scanFrom, scanTo, 1, 8);
+      if (mapSize !== undefined) out.mapSize = mapSize;
+      const mapFormat = findHeaderLuaInt('map.format', scanFrom, scanTo, 1, 5);
+      if (mapFormat !== undefined) out.mapFormat = mapFormat;
+      const townDensity = findHeaderLuaInt('locations.towns.frequency', scanFrom, scanTo, 1, 5);
+      if (townDensity !== undefined) out.townDensity = townDensity;
+      const industryDensity = findHeaderLuaInt('locations.industry.initialIndustryDensity', scanFrom, scanTo, 1, 5);
+      if (industryDensity !== undefined) out.industryDensity = industryDensity;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
   // ---- placed models: the model table (str path, u64 index) near the start of the stream, then every
   // instance record "u32 index, float[16] world matrix". The matrix already composes construction, module slot
   // and the module's own placement, and only the variant the game picked is instanced.
@@ -996,7 +1231,8 @@ export async function collectSave(
     const index = new Map<number, string>();
     const wanted = /^(?:(?:stations|depots|warehouses|infrastructure\/(?:bridge|tunnel|railroad_crossing)|assets\/waterway\/buoys)\/|assets\/stations\/street\/shelter_)/;
     const placedModel = (path: string) => wanted.test(localResourcePath(path)) || isLandmarkModel(path);
-    const table = resourceTable('.mdl', 1000000);
+    const modelTable = locateResourceTable('.mdl', 1000000);
+    const table = modelTable.ids;
     for (const [id, path] of table) if (placedModel(path)) index.set(id, path);
     // Older or modded tables may contain records outside the known schema.
     if (!table.size) {
@@ -1051,7 +1287,7 @@ export async function collectSave(
         out.push(instance);
       }
     }
-    return { buildings, models: [...used.keys()], instances: out, simplified: !index.size };
+    return { buildings, models: [...used.keys()], instances: out, simplified: !index.size, modelTableStart: modelTable.start };
   }
 
   // ---- entity table (town_places.find_entity_table / read_entities)
