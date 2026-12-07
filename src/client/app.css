@@ -74,6 +74,7 @@ code { background: #ffffff0f; padding: 1px 5px; border-radius: 4px; }
 .btn.danger:hover { background: #d45d4e4d; }
 .btn:disabled { opacity: .55; cursor: default; }
 .site-language-control { position: relative; flex: none; width: 34px; height: 34px; padding: 0; }
+.top nav .github-link { flex: none; width: 34px; height: 34px; padding: 0; }
 .site-language-control:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 #site-language {
   position: absolute;
@@ -152,7 +153,7 @@ code { background: #ffffff0f; padding: 1px 5px; border-radius: 4px; }
   .top:has(#viewer-heading:not([hidden])) :is(.brand, .kofi-link, #open-file, #nav-toggle, #meta-toggle) {
     min-height: 44px;
   }
-  .site-language-control { width: 44px; height: 44px; }
+  .site-language-control, .top nav .github-link { width: 44px; height: 44px; }
   .top:has(#viewer-heading:not([hidden])) :is(.brand, .kofi-link) { min-width: 44px; justify-content: center; }
   #viewer-heading { border-top: 1px solid var(--border); }
   #v-summary { display: none; }
