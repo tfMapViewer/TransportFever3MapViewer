@@ -44,6 +44,7 @@ export interface InfrastructureCatalogAsset {
 }
 
 export interface ProjectedComponentEntry {
+  placementLayer?: 'rail' | 'road' | 'fac';
   group: string;
   svg: string;
   bounds: [number, number, number, number];

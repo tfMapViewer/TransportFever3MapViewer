@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { drawBuoys, drawSpanLines, indexInfrastructure, infrastructureVisible, menuAssets } from '../dist/node/viewer/infrastructure.js';
+import { drawBuoys, drawInfraParts, drawSpanLines, indexInfrastructure, infrastructureVisible, menuAssets } from '../dist/node/viewer/infrastructure.js';
 
 const goods = 'warehouses/wh_goods.module', liquid = 'warehouses/wh_liquid.module';
 const model = 'warehouses/wh_liquid/wh_liquid.mdl';
@@ -137,4 +137,53 @@ test('menuAssets handles nullable catalog dates, eras and regions across warehou
 
   // Crossings with null yearTo remain available past 1975 and respect non-null regions.
   assert.deepEqual(ids({ group: 'crossing', year: 2025, region: 'eu' }), ['infrastructure/railroad_crossing/era_c_eu/era_c_eu.rcr']);
+});
+
+test('trackside art follows placed parts, layer switches and visible tiles at close zoom', () => {
+  const model = 'assets/stations/air/signs/sign_a_right.mdl';
+  const catalog = JSON.parse(readFileSync(new URL('../public/assets/catalog.json', import.meta.url)));
+  const map = { fac: [], edges: [], models: [model, 'custom::/' + model], instances: [
+    [0, 1200, 300, 0, 1, -1, 0, 50], [1, 1200, 300, 0, 1, -1, 0, 50],
+  ] };
+  const infra = indexInfrastructure(map, catalog);
+  assert.equal(infra.markers.length, 0);
+  assert.equal(infra.parts[0].items.length, 1);
+  const view = [1225, 299, 1227, 301]; // rotated sign, 26 m from the saved origin
+  const shape = {}, transforms = [];
+  infra.shapes.set(catalog.components[model].svg, shape);
+  const ctx = { save() {}, restore() {}, transform(...m) { transforms.push(m); } };
+  const v = { art: { infra }, isEnabled: () => true, z: .05 };
+  const draw = (bounds = view) => drawInfraParts(ctx, v, bounds, false, (_, s) => assert.equal(s, shape));
+  draw();
+  v.z = 2;
+  draw([0, 0, 100, 100]);
+  v.isEnabled = k => k !== 'fac';
+  draw();
+  assert.deepEqual(transforms, []);
+  v.isEnabled = k => k === 'fac';
+  draw();
+  assert.deepEqual(transforms, [[0, 1, -1, 0, 1200, 300]]);
+  assert.equal(indexInfrastructure({ fac: [], edges: [] }, catalog).parts.length, 0);
+});
+
+test('rail signals, traffic lights and airport signs follow only their own layer', () => {
+  const catalog = JSON.parse(readFileSync(new URL('../public/assets/catalog.json', import.meta.url)));
+  const models = [
+    'infrastructure/signal/signal_path_a.mdl',
+    'infrastructure/traffic_light/traffic_light_c/pole.mdl',
+    'assets/stations/air/signs/sign_a_right.mdl',
+    'assets/waterway/buoys/era_a_buoy.mdl',
+  ];
+  const layers = ['rail', 'road', 'fac', 'infra'];
+  const instances = models.map((_, i) => [i, 0, 0, 1, 0, 0, 1, i]);
+  const infra = indexInfrastructure({ fac: [], edges: [], models, instances }, catalog);
+  for (const model of models) infra.shapes.set(catalog.components[model].svg, model);
+  const ctx = { save() {}, restore() {}, transform() {} };
+  for (let mask = 0; mask < 16; mask++) {
+    const enabled = new Set(layers.filter((_, i) => mask & (1 << i)));
+    const v = { art: { infra }, isEnabled: layer => enabled.has(layer), z: 2 };
+    const drawn = [];
+    drawInfraParts(ctx, v, [-50, -50, 50, 50], false, (_, model) => drawn.push(model));
+    assert.deepEqual(drawn, models.filter((_, i) => enabled.has(layers[i])), [...enabled].join(','));
+  }
 });

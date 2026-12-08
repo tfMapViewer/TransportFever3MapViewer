@@ -1904,10 +1904,8 @@ function renderWorld(
   const h = painter(ctx);
   drawFacilities(ctx, v, view, h);
   drawBuildings(ctx, v, inView, h);
-  if (infra) {
-    drawBuoys(ctx, v, view, drawPlan);
-    drawInfraParts(ctx, v, view, false, drawPlan);
-  }
+  if (infra) drawBuoys(ctx, v, view, drawPlan);
+  drawInfraParts(ctx, v, view, false, drawPlan);
   ctx.restore();
   if (v.lineState.active && v.lineState.dimMap) {
     ctx.save();

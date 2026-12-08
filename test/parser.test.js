@@ -66,6 +66,8 @@ test('new sample: 48 cities, 121 industries, 239 facilities, 4787 rail segments'
   assert.equal(count('stations/rail/era_a/perron_5_roof.mdl'), 94); // platform_passenger_roof_era_a.module x94
   assert.equal(count('stations/rail/era_a/perron_5.mdl') + count('stations/rail/era_a/perron_5_underpass.mdl'), 181);
   assert.equal(count('stations/air/airfield/af_hangar.mdl'), 4);
+  assert.equal(count('infrastructure/signal/signal_path_a.mdl'), 467);
+  assert.equal(count('assets/stations/air/signs/signal_runway_old.mdl'), 35);
   // 朔州 airfield: hangar 120 m along the airfield's -x axis and 93 m on its -y side, not rotated against it
   const af = map.fac.find(f => f.name === '朔州 双跑道机场'), [a, b, c, d] = af.axes;
   const hangar = map.instances.filter(i => map.models[i[0]] === 'stations/air/airfield/af_hangar.mdl')

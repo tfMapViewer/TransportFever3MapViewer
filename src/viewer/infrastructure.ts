@@ -59,7 +59,7 @@ export interface InfraSpan {
 
 export interface InfraPartItem {
   component: ProjectedComponentEntry;
-  owner: InfraSpot;
+  owner?: InfraSpot;
   model: string;
   matrix: Matrix6;
   z: number;
@@ -243,7 +243,7 @@ export function indexInfrastructure(map: MapData, catalog: AssetCatalog): Indexe
     if (assets[model]?.group === 'buoy') {
       owner = { asset: assets[model], x, y, matrix: [a, b, c, d, x, y] };
       markers.push(owner);
-    } else {
+    } else if (!component.placementLayer) {
       for (let iy = -1; iy <= 1; iy++) {
         for (let ix = -1; ix <= 1; ix++) {
           for (const spot of anchors.get(key(x + 128 * ix, y + 128 * iy)) || []) {
@@ -255,12 +255,12 @@ export function indexInfrastructure(map: MapData, catalog: AssetCatalog): Indexe
         }
       }
     }
-    if (!owner) continue;
-    if (owner.warehouse) owner.warehouse.hasPlan = true;
+    if (!owner && !component.placementLayer) continue;
+    if (owner?.warehouse) owner.warehouse.hasPlan = true;
     const [x0, y0, x1, y1] = component.bounds;
     const rx = Math.max(Math.abs(x0), Math.abs(x1)), ry = Math.max(Math.abs(y0), Math.abs(y1));
     const dx = Math.abs(a) * rx + Math.abs(c) * ry, dy = Math.abs(b) * rx + Math.abs(d) * ry;
-    if (owner.matrix) owner.radius = Math.hypot(dx, dy);
+    if (owner?.matrix) owner.radius = Math.hypot(dx, dy);
     const k = key(x, y);
     let tile = parts.get(k);
     if (!tile) { tile = { bounds: [Infinity, Infinity, -Infinity, -Infinity], items: [] }; parts.set(k, tile); }
@@ -320,8 +320,10 @@ export function drawInfraParts(
   drawPlan: (ctx: CanvasRenderingContext2D, shape: ParsedShape) => void,
 ): void {
   const art = v.art?.infra;
-  if (!art || !v.isEnabled('infra')) return;
+  if (!art) return;
+  const showInfra = v.isEnabled('infra');
   if (under) {
+    if (!showInfra) return;
     for (const lot of art.lots) {
       if (!lot.warehouse.hasPlan || !onScreen(view, lot.x, lot.y, 40)) continue;
       ctx.save();
@@ -336,7 +338,11 @@ export function drawInfraParts(
     if (bounds[2] < view[0] || bounds[3] < view[1] || bounds[0] > view[2] || bounds[1] > view[3]) continue;
     for (const part of items) {
       const group = part.component.group;
-      if ((group === 'bridge' || group === 'warehouse') !== under || !infrastructureVisible(v, part.owner)) continue;
+      if ((group === 'bridge' || group === 'warehouse') !== under) continue;
+      const layer = part.component.placementLayer;
+      if (layer) {
+        if (v.z < 1 || !v.isEnabled(layer)) continue;
+      } else if (!showInfra || !part.owner || !infrastructureVisible(v, part.owner)) continue;
       drawMetricPlan(ctx, v, part.component.svg, part.matrix, drawPlan);
     }
   }

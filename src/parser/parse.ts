@@ -1238,7 +1238,7 @@ export async function collectSave(
   // Town buildings and model matrices can occur anywhere. Inspect both while the page is resident.
   function readPlacedRecords(readBuildings: boolean) {
     const index = new Map<number, string>();
-    const wanted = /^(?:(?:stations|depots|warehouses|infrastructure\/(?:bridge|tunnel|railroad_crossing)|assets\/waterway\/buoys)\/|assets\/stations\/street\/shelter_)/;
+    const wanted = /^(?:(?:stations|depots|warehouses|infrastructure\/(?:bridge|tunnel|railroad_crossing|signal|traffic_light)|assets\/waterway\/buoys|assets\/stations\/air\/signs)\/|assets\/stations\/street\/shelter_)/;
     const placedModel = (path: string) => wanted.test(localResourcePath(path)) || isLandmarkModel(path);
     const modelTable = locateResourceTable('.mdl', 1000000);
     const table = modelTable.ids;
@@ -1255,6 +1255,14 @@ export async function collectSave(
         const { path } = resourceRef(start, n);
         if (id < 1000000 && placedModel(path) && !index.has(id)) index.set(id, path);
       }
+    }
+    // Model IDs also occur before local-space matrices in non-placement tables.
+    // Placed signal/airfield records carry tag 10 after the matrix; street light parts carry 11.
+    const placementTags = new Map<number, number>();
+    for (const [id, path] of index) {
+      const local = localResourcePath(path);
+      if (local.startsWith('infrastructure/traffic_light/')) placementTags.set(id, 11);
+      else if (local.startsWith('infrastructure/signal/') || local.startsWith('assets/stations/air/signs/')) placementTags.set(id, 10);
     }
     const buildings: BuildingRecord[] = [];
     let nextBuilding = 0;
@@ -1276,8 +1284,10 @@ export async function collectSave(
         if (k >= 3 ? (pg[k - 1] !== 0x80 || pg[k - 2] || pg[k - 3]) : U(base + k - 3) !== 0x3f800000) continue;
         const i = base + k - 67; // m[15] == 1.0 ends at i + 68
         if (i < 0) continue;
-        const path = index.get(U(i));
+        const id = U(i), path = index.get(id);
         if (!path || !zero(i + 16) || !zero(i + 32) || !zero(i + 48)) continue;
+        const placementTag = placementTags.get(id);
+        if (placementTag !== undefined && (B(i + 68) !== 0 || U(i + 69) !== placementTag)) continue;
         const infra = !/^(stations|depots)\//.test(path);
         if (!infra && Math.abs(F(i + 44) - 1) > 1e-3) continue;
         const a = F(i + 4), b = F(i + 8), c = F(i + 20), d = F(i + 24), x = F(i + 52), y = F(i + 56);
