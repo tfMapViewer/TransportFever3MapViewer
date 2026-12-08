@@ -27,6 +27,8 @@ CI runs the type check, builds both targets, and runs tests on every branch push
 
 To release, open **Actions → Release production → Run workflow** and select `main`. GitHub builds both packages from the selected commit and reports **Deploy tf3map.top** and **Deploy tfmapviewer.top** separately. The production environment supplies SSH credentials for `tf3map.top` and Wrangler credentials for `tfmapviewer.top`.
 
+The `tfmapviewer.top` job uploads the site and publication queue Workers from the same build, then deploys the queue before the site. Give `CLOUDFLARE_API_TOKEN` Editor access to both Workers. The job uses the existing queue namespace and its data bindings. The Actions summary reports the result and version of each Worker. If a deployment fails partway through, rerun the failed job to use the same commit.
+
 To back out a release, use `git revert` on `main` and run the same workflow. Keep the live databases, map storage, and user writes in place.
 
 ## Development
