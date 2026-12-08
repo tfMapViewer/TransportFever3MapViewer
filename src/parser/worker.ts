@@ -72,7 +72,18 @@ async function open(request: Extract<MainToWorkerMessage, { type: 'parse' }>) {
       }), report);
     }
     scope.postMessage({ type: 'source', name: file.name });
-    const options: PagedParseOptions = { onAllocation: diagnostics?.allocation };
+    const options: PagedParseOptions = {
+      onAllocation: diagnostics?.allocation,
+      async loadTerrainModule() {
+        const response = await fetch('/assets/terrain-inference/v1.wasm');
+        if (!response.ok) throw new Error('Terrain module unavailable');
+        const type = response.headers.get('content-type') || '';
+        if (typeof WebAssembly.compileStreaming === 'function' && type.includes('application/wasm')) {
+          return WebAssembly.compileStreaming(response);
+        }
+        return WebAssembly.compile(await response.arrayBuffer());
+      },
+    };
     if (diagnostics?.mode === 'opfs') {
       options.store = await openDisk();
       if (!options.store) throw new SaveError('临时存储不可用。请用桌面浏览器的普通 HTTPS 窗口重试。');

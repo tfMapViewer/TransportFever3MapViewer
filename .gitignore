@@ -8,6 +8,7 @@ data/
 !/public/assets/**/
 !/public/assets/**/*.svg
 !/public/assets/catalog.json
+!/public/assets/terrain-inference/v1.wasm
 
 # Local design studies and save-format research
 /hero-option-*.html

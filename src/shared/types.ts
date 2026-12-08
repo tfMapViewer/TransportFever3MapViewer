@@ -228,6 +228,7 @@ export interface PackageMetadata {
 }
 
 export interface MapData {
+  terrainInference?: import('./terrain-inference.ts').TerrainInference;
   packages?: string[];
   packageDetails?: PackageMetadata[];
   generation?: MapGenerationSettings;

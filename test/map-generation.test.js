@@ -260,6 +260,7 @@ test('encodeMap / decodeMap / validateMapStream preserve generation settings, pa
     version: 605,
     date: '1968-05-14',
     sourceSha256: 'a'.repeat(64),
+    terrainInference: {version: 1, status: 'unresolved', climate: 'subarctic', groups: [[[1,2,3], [1,3,3]], [[4,2,2]]]},
     population: 14755,
     packages: ['urbangames_deluxe_upgrade_pack', 'aoxiang_CRTrack_Base'],
     packageDetails: [
@@ -284,6 +285,7 @@ test('encodeMap / decodeMap / validateMapStream preserve generation settings, pa
   const encoded = await encodeMap(map);
   const decoded = await decodeMap(encoded);
   assert.deepEqual(decoded.generation, map.generation);
+  assert.deepEqual(decoded.terrainInference, map.terrainInference);
   assert.deepEqual(decoded.packageDetails, map.packageDetails);
   assert.equal(decoded.population, 14755);
 
@@ -326,6 +328,12 @@ test('decodeMap and validateMapStream reject corrupt generation settings or pack
     { generation: { unknownKey: 1 } },
     { packageDetails: [['', 'empty id']] },
     { population: -5 },
+    { terrainInference: {version: 1, status: 'oneCandidate', climate: 'dry', groups: [[[1,3,1]], [[2,1,2]]]} },
+    { terrainInference: {version: 1, status: 'equivalentTerrain', climate: 'dry', groups: [[[2,6,1], [2,1,2]]]} },
+    { terrainInference: {version: 1, status: 'unresolved', climate: 'dry', groups: [[[2,1,1]], [[2,1,1]]]} },
+    { terrainInference: {version: 1, status: 'unsupported', extra: true} },
+    { terrainInference: {version: 1, status: 'oneCandidate', climate: 'temperate', groups: [[[1,2,3]]], extra: 1} },
+    { terrainInference: [] },
   ]) {
     const packed = await wrapMeta(bad);
     await assert.rejects(decodeMap(packed), PayloadError);
@@ -537,6 +545,7 @@ test('A2 interactions: honest clipboard fallback, 360px tooltip dismiss/hit-test
     version: 605,
     date: '1985-04-01',
     sourceSha256: 'e'.repeat(64),
+    terrainInference: {version: 1, status: 'equivalentTerrain', climate: 'dry', groups: [[[3,2,4], [3,3,4]]]},
     generation: {
       seed: 'SeedNoMods99',
       climate: 'climates/dry/dry.clima',
@@ -690,6 +699,155 @@ test('A2 interactions: honest clipboard fallback, 360px tooltip dismiss/hit-test
     assert.equal(await page.textContent('.dossier-empty-note'), expected);
     await page.click('#v-head-actions button:first-child');
     const copied = await page.evaluate(() => window.__copied[0] || '');
+    const disclaimer = origin === zhBase ? '根据地图数据推测，不一定能完全还原原始设置。' : 'Inferred from map data. The original settings may not be fully recoverable.';
+    assert.ok((await page.textContent('#v-meta')).includes(disclaimer));
+    assert.ok(copied.includes(disclaimer));
+    assert.match(copied, /3 \/ 2 \/ 4/);
+    assert.match(copied, /3 \/ 3 \/ 4/);
     assert.ok(copied.includes(expected), `expected "${expected}" in copied setup:\n${copied}`);
+  }
+});
+
+test('terrain inference fault isolation: module error degrades to unavailable and old format skips WASM', async () => {
+  const raw605 = buildSyntheticSave({ version: 605, seed: 'FaultIso605' });
+  const mapUnavailable = await parseSave(bytesSource(raw605), () => {}, {
+    loadTerrainModule: async () => { throw new Error('404 not found'); },
+  });
+  assert.equal(mapUnavailable.generation?.seed, 'FaultIso605');
+  assert.deepEqual(mapUnavailable.terrainInference, { version: 1, status: 'unavailable' });
+
+  let loaderCalled = false;
+  const raw603 = buildSyntheticSave({ version: 603, seed: 'OldFmt603' });
+  const mapOld = await parseSave(bytesSource(raw603), () => {}, {
+    loadTerrainModule: async () => {
+      loaderCalled = true;
+      throw new Error('should not load WASM for format 603');
+    },
+  });
+  assert.equal(loaderCalled, false);
+  assert.deepEqual(mapOld.terrainInference, { version: 1, status: 'unsupported' });
+});
+
+test('terrain estimate UI renders oneCandidate, unresolved groups, legacy empty state, and never loads WASM on shared maps', { skip: skipBrowser }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'tf3-terrain-ui-'));
+  const server = createNodeServer({ rootDir: ROOT, dataDir: dir, englishHosts: 'localhost' });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const zhBase = `http://127.0.0.1:${port}`;
+  const enBase = `http://localhost:${port}`;
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath: CHROMIUM, args: ['--no-sandbox'] });
+  } catch (err) {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+    t.skip('Chromium unavailable in this environment: ' + err.message.split('\n')[0]);
+    return;
+  }
+  t.after(async () => {
+    await browser.close();
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const thumb = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  async function publishMap(title, mapData) {
+    const payload = await encodeMap(mapData);
+    const meta = Buffer.from(JSON.stringify({ title, author: 'tester', listed: false, sourceName: 'test.sav' }));
+    const body = Buffer.concat([u32(meta.length), meta, u32(thumb.length), thumb, Buffer.from(payload)]);
+    const res = await fetch(`${zhBase}/api/maps`, { method: 'POST', body });
+    assert.equal(res.status, 201);
+    return (await res.json()).id;
+  }
+
+  const baseTerrain = { w: 32, h: 32, left: 0, top: 256, pixels: new Uint8Array(1024).fill(25) };
+  const oneId = await publishMap('唯一候选测试', {
+    version: 605,
+    date: '1970-01-01',
+    sourceSha256: '1'.repeat(64),
+    terrainInference: { version: 1, status: 'oneCandidate', climate: 'subarctic', groups: [[[4, 2, 2]]] },
+    generation: { seed: 'Subarctic422', climate: 'climates/subarctic/subarctic.clima', mapSize: 4, mapFormat: 2 },
+    terrain: baseTerrain,
+    edges: [],
+    cities: [],
+    fac: [],
+  });
+  const unresolvedId = await publishMap('多分组候选测试', {
+    version: 605,
+    date: '1970-01-01',
+    sourceSha256: '2'.repeat(64),
+    terrainInference: { version: 1, status: 'unresolved', climate: 'temperate', groups: [[[1, 2, 3], [1, 3, 3]], [[4, 2, 2]]] },
+    generation: { seed: 'TempMulti', climate: 'climates/temperate/temperate.clima', mapSize: 4, mapFormat: 2 },
+    terrain: baseTerrain,
+    edges: [],
+    cities: [],
+    fac: [],
+  });
+  const legacyId = await publishMap('旧版分享无推测', {
+    version: 604,
+    date: '1965-01-01',
+    sourceSha256: '3'.repeat(64),
+    terrain: baseTerrain,
+    edges: [],
+    cities: [],
+    fac: [],
+  });
+
+  for (const [origin, isEn] of [[zhBase, false], [enBase, true]]) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    t.after(() => page.close());
+    const fetchedUrls = [];
+    page.on('request', req => fetchedUrls.push(req.url()));
+    await page.addInitScript(() => {
+      window.__copied = [];
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async text => { window.__copied.push(text); } },
+      });
+    });
+
+    const disclaimer = isEn
+      ? 'Inferred from map data. The original settings may not be fully recoverable.'
+      : '根据地图数据推测，不一定能完全还原原始设置。';
+
+    // 1. oneCandidate keeps disclaimer, renders 3 axis cards + 4 / 2 / 2, and copies both
+    await page.goto(`${origin}/m/${oneId}`);
+    await page.waitForSelector('#overlay', { state: 'hidden' });
+    await page.click('#meta-toggle');
+    const oneText = await page.textContent('.dossier-estimate-sec');
+    assert.ok(oneText.includes(disclaimer));
+    assert.ok(oneText.includes('4 / 2 / 2'));
+    assert.equal(await page.locator('.dossier-estimate-axis').count(), 3);
+    await page.click('#v-head-actions button:first-child');
+    const copiedOne = await page.evaluate(() => window.__copied.at(-1) || '');
+    assert.ok(copiedOne.includes(disclaimer));
+    assert.match(copiedOne, /4 \/ 2 \/ 2/);
+
+    // 2. unresolved renders distinct groups and never displays as unique
+    await page.goto(`${origin}/m/${unresolvedId}`);
+    await page.waitForSelector('#overlay', { state: 'hidden' });
+    await page.click('#meta-toggle');
+    const unresText = await page.textContent('.dossier-estimate-sec');
+    assert.ok(unresText.includes(disclaimer));
+    assert.equal(await page.locator('.dossier-estimate-group').count(), 2);
+    assert.ok(unresText.includes(isEn ? 'Group 1' : '组 1'));
+    assert.ok(unresText.includes(isEn ? 'Group 2' : '组 2'));
+    assert.ok(!unresText.includes(isEn ? 'One matching candidate' : '唯一匹配的候选组合'));
+    await page.click('#v-head-actions button:first-child');
+    const copiedUnres = await page.evaluate(() => window.__copied.at(-1) || '');
+    assert.ok(copiedUnres.includes(disclaimer));
+    assert.ok(copiedUnres.includes(isEn ? 'Group 1' : '组 1'));
+    assert.ok(copiedUnres.includes(isEn ? 'Group 2' : '组 2'));
+
+    // 3. legacy shared map shows clean empty state + disclaimer
+    await page.goto(`${origin}/m/${legacyId}`);
+    await page.waitForSelector('#overlay', { state: 'hidden' });
+    await page.click('#meta-toggle');
+    const legacyText = await page.textContent('.dossier-estimate-sec');
+    assert.ok(legacyText.includes(disclaimer));
+    assert.ok(legacyText.includes(isEn ? 'No terrain estimate was saved for this map.' : '这张地图未保存地形推测结果。'));
+
+    // Shared pages must never fetch terrain WASM or save parser chunks
+    assert.equal(fetchedUrls.some(u => u.includes('terrain-inference') || u.includes('save-parser') || u.includes('save-loader')), false);
   }
 });

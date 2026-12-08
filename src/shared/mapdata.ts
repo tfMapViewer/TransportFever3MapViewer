@@ -1,3 +1,4 @@
+import { checkTerrainInference } from './terrain-inference.ts';
 import {checkNetworkFacts} from './network-facts.ts';
 import { isPlotSurfaceId } from './plot-surfaces.ts';
 import { indexShoreTiles } from './shore4.ts';
@@ -65,6 +66,7 @@ export interface SerializedMeta {
   packages?: string[];
   packageDetails?: [id: string, title?: string, provider?: string][];
   generation?: MapGenerationSettings;
+  terrainInference?: MapData['terrainInference'];
   population?: number;
   facilityRefs?: [number, number | null, ...true[]][];
   stationCatchments?: [number, ...StationCatchment[]][];
@@ -185,6 +187,7 @@ export async function encodeMap(map: MapData, extra: EncodeMapExtra = {}): Promi
     }
     if (hasExtra && details.length) meta.packageDetails = details;
   }
+  if (map.terrainInference) meta.terrainInference = checkTerrainInference(map.terrainInference);
   if (map.generation) {
     const gen = sanitizeGeneration(map.generation);
     if (gen) meta.generation = gen;
@@ -619,6 +622,7 @@ export async function decodeMap(bytes: Uint8Array, {verifyNetwork=false, loadCac
     if (row.length === 4) (edges[index] as unknown[]).push(from, to);
   }
   const { roadNodes, crossings } = checkRoadMetadata(meta, meta.roadNodes === undefined ? 0 : edges.reduce((count, e) => count + Number(!e[0] && !e[9]), 0));
+  const terrainInference = checkTerrainInference(meta.terrainInference);
   const generation = checkGenerationMetadata(meta.generation);
   const packageDetails = checkPackageDetails(meta.packageDetails);
   const population = checkPopulation(meta.population);
@@ -631,6 +635,7 @@ export async function decodeMap(bytes: Uint8Array, {verifyNetwork=false, loadCac
     ...(meta.packages && { packages: meta.packages }),
     ...(packageDetails && { packageDetails }),
     ...(generation && { generation }),
+    ...(terrainInference && { terrainInference }),
     ...(population !== undefined && { population }),
     version: meta.game,
     date: meta.date,

@@ -7,6 +7,7 @@ const messages: Record<string, string> = {
   "存档较大，正在继续解压…": "Large save. Decompression is still in progress…",
   "解压后的数据不是《狂热运输3》存档": "The decompressed file is not a Transport Fever 3 save.",
   "查看器暂不支持这份存档，请选择其他存档。": "This save format is not supported yet. Choose another save.",
+  "正在根据地图数据推测地形设置": "Estimating terrain settings from map data",
   "正在读取地形": "Reading terrain",
   "无法读取地图地形，存档可能已损坏": "Could not read the terrain. The save may be damaged.",
   "正在读取轨道和道路": "Reading tracks and roads",

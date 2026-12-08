@@ -1,3 +1,4 @@
+import { checkTerrainInference } from '../dist/node/shared/terrain-inference.js';
 import { PayloadError } from '../dist/node/shared/map-compression.js';
 import {
   checkGenerationMetadata, checkMapMetadataHeader, checkPackageDetails, checkPlots, checkPopulation,
@@ -226,6 +227,8 @@ export async function validateMapMetadata(reader, length) {
             checkRoadMetadata({ packages: value }, 0);
           } else if (field === 'packageDetails') {
             checkPackageDetails(value);
+          } else if (field === 'terrainInference') {
+            checkTerrainInference(value);
           } else if (field === 'generation') {
             checkGenerationMetadata(value);
           } else if (field === 'population') {

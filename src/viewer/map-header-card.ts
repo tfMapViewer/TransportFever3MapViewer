@@ -1,3 +1,4 @@
+import { describeTerrainEstimate } from './terrain-estimate.ts';
 import { ui } from './site-language.ts';
 import type {
   MapData,
@@ -267,6 +268,7 @@ function buildCopyRecipe(
   version: number | undefined,
   sizeKm: string | undefined,
   packages: PackageMetadata[],
+  estimate: ReturnType<typeof describeTerrainEstimate>,
 ): string {
   const worldParts: string[] = [];
   if (gen.climate) worldParts.push(`${ui('气候', 'Climate')}=${formatClimate(gen.climate).label}`);
@@ -292,11 +294,9 @@ function buildCopyRecipe(
     worldParts.length ? `${ui('世界：', 'World: ')}${worldParts.join(' · ')}` : null,
     civParts.length ? `${ui('文明：', 'Civilization: ')}${civParts.join(' · ')}` : null,
     `${ui('模组与 DLC：', 'Mods & DLCs: ')}${modIds.length ? modIds.join(', ') : emptyModsLabel()}`,
-    ui(
-      '提示：地形滑条未保存在存档中，且仅凭种子不保证完全复现地图，重建还需保持相同的游戏版本、气候、大小规格、密度与模组。',
-      'Note: Terrain sliders are not stored in saves, and a seed alone does not guarantee an identical layout. Match game version, climate, size, format, densities, and mods.',
-    ),
-  ].filter(Boolean).join('\n');
+    '',
+    ...estimate.copyLines,
+  ].filter(line => line !== null).join('\n');
 }
 
 interface ManualCopyFallback {
@@ -591,6 +591,7 @@ export function buildMapHeading(ctx: MapHeadingContext): MapHeadingRender {
   }
 
   const gen = map?.generation;
+  const estimate = describeTerrainEstimate(map?.terrainInference);
   const hasGen = hasUsableGeneration(gen);
   const packages = resolvePackages(map);
   const version = map?.version ?? stats?.game;
@@ -608,7 +609,7 @@ export function buildMapHeading(ctx: MapHeadingContext): MapHeadingRender {
       type: 'button',
       class: 'btn sm subtle',
       onclick: () => {
-        const recipe = buildCopyRecipe(title, gen, version, sizeKm, packages);
+        const recipe = buildCopyRecipe(title, gen, version, sizeKm, packages, estimate);
         void copyToClipboard(
           recipe,
           copyAllBtn,
@@ -880,16 +881,6 @@ export function buildMapHeading(ctx: MapHeadingContext): MapHeadingRender {
       );
     }
 
-    leftCol.append(
-      el(
-        'p',
-        { class: 'dossier-terrain-note muted' },
-        ui(
-          '注：地形滑条（如水域/海洋/沼泽/山脉，随气候不同）不随存档保存，当前保留未知，重建时需在游戏内自行调整。',
-          'Note: Climate-specific terrain sliders (e.g. Water, Oceans, Swamps, Mountains) are not stored in saves and remain unknown here; adjust them in-game when recreating.',
-        ),
-      ),
-    );
   } else if (map) {
     leftCol.append(
       el(
@@ -920,6 +911,83 @@ export function buildMapHeading(ctx: MapHeadingContext): MapHeadingRender {
         el('p', {}, ui('地图数据下载完成后将在此显示可复制的种子与新建游戏参数。', 'Copyable seed and New Game parameters will appear once the map finishes loading.')),
       ),
     );
+  }
+
+  if (map) {
+    const estimateHead = el(
+      'div',
+      { class: 'dossier-sec-head' },
+      el(
+        'span',
+        { class: 'dossier-sec-title' },
+        estimate.title,
+        el('span', { class: 'dossier-estimate-tag' }, estimate.badge),
+      ),
+    );
+    const estimateBox = el(
+      'div',
+      { class: `dossier-estimate-box status-${estimate.status}` },
+      el('p', { class: 'dossier-terrain-note dossier-estimate-disclaimer' }, estimate.note),
+    );
+    if (estimate.singleAxes) {
+      estimateBox.append(
+        el(
+          'div',
+          { class: 'dossier-estimate-summary-row' },
+          el('span', { class: 'dossier-estimate-summary' }, estimate.summary),
+          el('span', { class: 'dossier-estimate-chip mono' }, estimate.groups[0].tuples[0]),
+        ),
+        el(
+          'div',
+          { class: 'dossier-estimate-axes' },
+          ...estimate.singleAxes.map(axis =>
+            el(
+              'div',
+              { class: 'dossier-estimate-axis' },
+              el('span', { class: 'dossier-k' }, axis.label),
+              el(
+                'span',
+                { class: 'dossier-v tnum' },
+                el('span', {}, String(axis.level)),
+                renderPips(axis.level),
+              ),
+            ),
+          ),
+        ),
+      );
+    } else if (estimate.groups.length) {
+      const groupList = el(
+        'div',
+        { class: 'dossier-estimate-groups' },
+        el('div', { class: 'dossier-estimate-axes-label' }, estimate.axes),
+        ...estimate.groups.map(group =>
+          el(
+            'div',
+            { class: 'dossier-estimate-group' },
+            group.label ? el('span', { class: 'dossier-estimate-group-lbl' }, group.label) : null,
+            el(
+              'div',
+              { class: 'dossier-estimate-chips' },
+              ...group.tuples.map(tuple => el('span', { class: 'dossier-estimate-chip mono' }, tuple)),
+            ),
+          ),
+        ),
+      );
+      estimateBox.append(
+        el(
+          'details',
+          {
+            class: 'dossier-estimate-details',
+            open: estimate.totalCandidates <= 6 && estimate.groups.length <= 2,
+          },
+          el('summary', { class: 'dossier-estimate-summary' }, estimate.summary),
+          groupList,
+        ),
+      );
+    } else {
+      estimateBox.append(el('p', { class: 'dossier-estimate-empty' }, estimate.summary));
+    }
+    leftCol.append(el('section', { class: 'dossier-sec dossier-estimate-sec' }, estimateHead, estimateBox));
   }
 
   // Right Column: Save Format + 2x2 Metrics + Dedicated Scrollable Mods & DLCs + Reading Notes
