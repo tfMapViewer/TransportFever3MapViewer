@@ -159,6 +159,8 @@ interface CancelTarget {
 }
 
 interface LocalSession {
+  terrainTask?: SaveLoadTask;
+  refreshTerrainCard?: () => void;
   id: string;
   input: SaveInput | null;
   name: string;
@@ -1625,6 +1627,13 @@ export function createViewerController(host: ViewerHost): ViewerController {
   // ---- local save: delegate extraction through host adapter, preview, publish
   let local: LocalSession | null = null;
   let activeLoad: SaveLoadTask | null = null;
+  function cancelTerrain(): void {
+    local?.terrainTask?.cancel();
+    if (local) {
+      delete local.terrainTask;
+      delete local.refreshTerrainCard;
+    }
+  }
 
   let pendingPublications = 0;
   let pendingLanguage: string | null = null;
@@ -1668,6 +1677,7 @@ export function createViewerController(host: ViewerHost): ViewerController {
       };
     }
     window.removeEventListener('beforeunload', warnBeforeUnload);
+    cancelTerrain();
     activeLoad?.cancel();
     activeLoad = null;
     publishForm.reset();
@@ -1724,11 +1734,24 @@ export function createViewerController(host: ViewerHost): ViewerController {
           : '读取失败：' + error;
         report(text, null, true);
       },
-      onResult(map: MapData, snapshot?: MapSnapshot) {
+      onTerrain(estimate) {
+        if (local !== session || session.terrainTask !== task || !session.map) return;
+        delete session.terrainTask;
+        session.map.terrainInference = estimate;
+        if (session.snapshot) session.snapshot.terrainInference = estimate;
+        session.refreshTerrainCard?.();
+        delete session.refreshTerrainCard;
+        if (location.pathname !== '/local' || history.state?.id !== session.id) return;
+        if (session.saved && session.snapshot) {
+          try { history.replaceState({ ...history.state, snapshot: session.snapshot }, ''); } catch { /* Keep the live result. */ }
+        }
+      },
+      onResult(map: MapData, snapshot?: MapSnapshot, terrainPending?: boolean) {
         if (activeLoad !== task || local !== session) return;
         activeLoad = null;
         local.cancelTarget = null;
         local.map = map;
+        if (terrainPending) session.terrainTask = task;
         if (!remote) openedLocalSave(local.map.sourceSha256);
         local.snapshot = snapshot;
         if (location.pathname === '/local') {
@@ -1864,6 +1887,7 @@ export function createViewerController(host: ViewerHost): ViewerController {
   }
 
   async function restoreLocal(entry: LocalHistoryState | null): Promise<void> {
+    cancelTerrain();
     activeLoad?.cancel(); activeLoad = null;
     window.removeEventListener('beforeunload', warnBeforeUnload);
     local = null;
@@ -1924,6 +1948,7 @@ export function createViewerController(host: ViewerHost): ViewerController {
 
   function openRecoveredPublication(previewId: string, mapId: string): void {
     if (local?.id === previewId) {
+      cancelTerrain();
       activeLoad?.cancel();
       activeLoad = null;
       local = null;
@@ -1969,6 +1994,7 @@ export function createViewerController(host: ViewerHost): ViewerController {
       return;
     }
     overlay();
+    const session = local;
     const s = summarize(local.map);
     host.setMapHeading(
       local.name,
@@ -1977,6 +2003,7 @@ export function createViewerController(host: ViewerHost): ViewerController {
         title: local.name,
         stats: s,
         map: local.map,
+        onTerrainReady: session.terrainTask ? refresh => { session.refreshTerrainCard = refresh; } : undefined,
         notes: readingNotes(local.map),
         locale,
         fmtDate,
@@ -2139,8 +2166,10 @@ export function createViewerController(host: ViewerHost): ViewerController {
         note(publicationLabel(state));
       };
       let m = pending ? await awaitPublication(pending, onState, true) : null;
+      let packedWhilePending = false;
       if (!m) {
         note(ui('正在打包地图数据…', 'Packing map data…'));
+        packedWhilePending = !!current.terrainTask;
         const payload = await encodeMap(current.map, { sourceName });
         const head = new DataView(new ArrayBuffer(4));
         head.setUint32(0, meta.length, true);
@@ -2166,6 +2195,9 @@ export function createViewerController(host: ViewerHost): ViewerController {
       }
       if (!m) throw new PublicationPendingError(ui('暂时无法获取进度。', 'Could not check progress.'));
       try { localStorage.setItem('tf3.author', authorName); } catch {}
+      if (local === current) cancelTerrain();
+      // An estimate completed during upload is absent from the shared payload.
+      if (packedWhilePending && current.map) delete current.map.terrainInference;
       current.published = m;
       current.snapshot = current.input = current.map = current.uploadCover = null;
       try { sessionStorage.removeItem('tf3.view.' + current.id); } catch {}

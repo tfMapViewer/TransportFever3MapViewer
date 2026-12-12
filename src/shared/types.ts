@@ -296,6 +296,7 @@ export interface EncodeMapExtra {
 }
 
 export interface MapSnapshot {
+  terrainInference?: MapData['terrainInference'];
   features: Blob;
   bounds: TerrainBounds;
   pixels: Blob;
@@ -351,7 +352,8 @@ export type WorkerToMainMessage =
   | { type: 'source'; name: string }
   | { type: 'choices'; names: string[] }
   | { type: 'progress'; progress: string; fraction?: number | null }
-  | { type: 'result'; result: ParsedMap; snapshot?: MapSnapshot; needsSweep?: boolean }
+  | { type: 'terrain'; estimate: NonNullable<MapData['terrainInference']>; needsSweep: boolean }
+  | { type: 'result'; terrainPending?: boolean; result: ParsedMap; snapshot?: MapSnapshot; needsSweep?: boolean }
   | { type: 'error'; error: string; needsSweep?: boolean };
 
 export type MainToWorkerMessage =

@@ -22,6 +22,7 @@ export interface MapHeadingContext {
   createdAt?: number;
   stats?: MapSummary;
   map?: MapData | null;
+  onTerrainReady?: (refresh: () => void) => void;
   notes?: HTMLElement[];
   locale: string;
   fmtDate: (ms: number | string) => string;
@@ -591,7 +592,7 @@ export function buildMapHeading(ctx: MapHeadingContext): MapHeadingRender {
   }
 
   const gen = map?.generation;
-  const estimate = describeTerrainEstimate(map?.terrainInference);
+  let estimate = describeTerrainEstimate(map?.terrainInference, !!ctx.onTerrainReady);
   const hasGen = hasUsableGeneration(gen);
   const packages = resolvePackages(map);
   const version = map?.version ?? stats?.game;
@@ -913,7 +914,7 @@ export function buildMapHeading(ctx: MapHeadingContext): MapHeadingRender {
     );
   }
 
-  if (map) {
+  function terrainSection(estimate: ReturnType<typeof describeTerrainEstimate>) {
     const estimateHead = el(
       'div',
       { class: 'dossier-sec-head' },
@@ -987,7 +988,16 @@ export function buildMapHeading(ctx: MapHeadingContext): MapHeadingRender {
     } else {
       estimateBox.append(el('p', { class: 'dossier-estimate-empty' }, estimate.summary));
     }
-    leftCol.append(el('section', { class: 'dossier-sec dossier-estimate-sec' }, estimateHead, estimateBox));
+    return el('section', { class: 'dossier-sec dossier-estimate-sec' }, estimateHead, estimateBox);
+  }
+
+  if (map) {
+    const section = terrainSection(estimate);
+    leftCol.append(section);
+    ctx.onTerrainReady?.(() => {
+      estimate = describeTerrainEstimate(map.terrainInference);
+      section.replaceWith(terrainSection(estimate));
+    });
   }
 
   // Right Column: Save Format + 2x2 Metrics + Dedicated Scrollable Mods & DLCs + Reading Notes

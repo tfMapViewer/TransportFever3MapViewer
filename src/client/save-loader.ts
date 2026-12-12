@@ -12,7 +12,8 @@ export interface SaveLoadCallbacks {
   onChoices(names: string[]): void;
   onProgress(message: string, fraction: number | null): void;
   onError(message: string): void;
-  onResult(map: MapData, snapshot?: MapSnapshot): void;
+  onResult(map: MapData, snapshot?: MapSnapshot, terrainPending?: boolean): void;
+  onTerrain?(estimate: NonNullable<MapData['terrainInference']>): void;
 }
 
 export interface SaveLoadTask {
@@ -44,9 +45,11 @@ const WORKER_START_ERROR = ui('无法打开存档，请刷新页面重试，或�
 export function startSaveWorker(input: SaveInput, callbacks: SaveLoadCallbacks): SaveLoadTask {
   let active = true;
   let worker: Worker | null = null;
+  let terrainTimeout: ReturnType<typeof setTimeout> | undefined;
   const stop = (sweep = false): void => {
     if (!active) return;
     active = false;
+    clearTimeout(terrainTimeout);
     worker?.terminate();
     worker = null;
     if (sweep) scheduleTempSweep();
@@ -55,7 +58,8 @@ export function startSaveWorker(input: SaveInput, callbacks: SaveLoadCallbacks):
   const fail = (): void => {
     if (!active) return;
     stop(true);
-    callbacks.onError(WORKER_START_ERROR);
+    if (terrainTimeout !== undefined) callbacks.onTerrain?.({ version: 1, status: 'unavailable' });
+    else callbacks.onError(WORKER_START_ERROR);
   };
 
   try {
@@ -70,8 +74,19 @@ export function startSaveWorker(input: SaveInput, callbacks: SaveLoadCallbacks):
         case 'source': callbacks.onSourceName(data.name); break;
         case 'choices': callbacks.onChoices(data.names); break;
         case 'progress': callbacks.onProgress(englishSite ? englishReaderMessage(data.progress) : data.progress, data.fraction ?? null); break;
-        case 'error': stop(Boolean(data.needsSweep)); callbacks.onError(englishSite ? englishReaderMessage(data.error) : data.error); break;
-        case 'result': stop(Boolean(data.needsSweep)); callbacks.onResult(data.result, data.snapshot); break;
+        case 'terrain':
+          stop(data.needsSweep);
+          callbacks.onTerrain?.(data.estimate);
+          break;
+        case 'error':
+          if (terrainTimeout !== undefined) return fail();
+          stop(Boolean(data.needsSweep)); callbacks.onError(englishSite ? englishReaderMessage(data.error) : data.error); break;
+        case 'result':
+          // Bound both a stalled download and synchronous Wasm execution.
+          if (data.terrainPending) terrainTimeout = setTimeout(fail, 60_000);
+          else stop(Boolean(data.needsSweep));
+          callbacks.onResult(data.result, data.snapshot, data.terrainPending);
+          break;
       }
     };
     worker.onerror = fail;

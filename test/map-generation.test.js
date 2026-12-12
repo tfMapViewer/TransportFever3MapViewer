@@ -851,3 +851,42 @@ test('terrain estimate UI renders oneCandidate, unresolved groups, legacy empty 
     assert.equal(fetchedUrls.some(u => u.includes('terrain-inference') || u.includes('save-parser') || u.includes('save-loader')), false);
   }
 });
+
+test('a stalled terrain module lets the user preview and publish without an estimate', { skip: skipBrowser }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'tf3-terrain-background-'));
+  const server = createNodeServer({ rootDir: ROOT, dataDir: dir });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const browser = await chromium.launch({ executablePath: CHROMIUM, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const pending = Promise.withResolvers();
+  const requested = page.waitForRequest('**/terrain-inference/v1.wasm', { timeout: 10000 });
+  await page.route('**/terrain-inference/v1.wasm', async route => {
+    await pending.promise;
+    await route.abort().catch(() => {});
+  });
+  try {
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    await page.setInputFiles('#file', {
+      name: 'background.sav', mimeType: 'application/octet-stream', buffer: buildSyntheticSave(),
+    });
+    await page.locator('#publish').waitFor({ timeout: 10000 });
+    await requested;
+    await page.click('#meta-toggle');
+    assert.match(await page.innerText('#map-details'), /正在后台推测/);
+    await page.click('#meta-toggle');
+    await page.click('#publish summary');
+    await page.fill('#publish-form [name=title]', 'Background');
+    await page.click('#publish-form button[type=submit]');
+    await page.waitForURL('**/m/*', { timeout: 10000 });
+    await page.reload();
+    await page.click('#meta-toggle');
+    await page.getByText('这张地图未保存地形推测结果。').waitFor({ timeout: 5000 });
+  } finally {
+    pending.resolve();
+  }
+});

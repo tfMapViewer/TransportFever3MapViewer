@@ -54,6 +54,7 @@ export class RawSizeError extends SaveError {
 const invalidLua = Symbol('invalid Lua record');
 
 export interface PagedParseOptions extends ParseOptions {
+  deferTerrain?: (store: RawStore) => void;
   loadTerrainModule?: () => Promise<WebAssembly.Module>;
   /** Where decompressed bytes are kept. Defaults to resident memory pages. */
   store?: RawStore;
@@ -764,6 +765,7 @@ export async function collectSave(
   if (!routingFacts) warnings.push('未能验证存档线路记录');
   let terrainInference: ParsedMap['terrainInference'];
   if (version !== 604 && version !== 605) terrainInference = {version: 1, status: 'unsupported'};
+  else if (options.deferTerrain) options.deferTerrain(store);
   else if (options.loadTerrainModule) {
     progress('正在根据地图数据推测地形设置', .97);
     const {inferTerrain} = await import('./terrain-inference.ts');

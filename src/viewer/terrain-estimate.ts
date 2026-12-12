@@ -25,7 +25,7 @@ export interface TerrainEstimateView {
   copyLines: string[];
 }
 
-export function describeTerrainEstimate(result: TerrainInference | undefined): TerrainEstimateView {
+export function describeTerrainEstimate(result: TerrainInference | undefined, pending = false): TerrainEstimateView {
   const title = ui('地形设置（推测）', 'Terrain settings (estimated)');
   const badge = ui('推测', 'Estimated');
   const note = ui('根据地图数据推测，不一定能完全还原原始设置。', 'Inferred from map data. The original settings may not be fully recoverable.');
@@ -91,7 +91,9 @@ export function describeTerrainEstimate(result: TerrainInference | undefined): T
   }
 
   const summary = !result
-    ? ui('这张地图未保存地形推测结果。', 'No terrain estimate was saved for this map.')
+    ? pending
+      ? ui('正在后台推测地形设置。现在发布将跳过这项结果。', 'Estimating terrain settings in the background. Publish now to skip this estimate.')
+      : ui('这张地图未保存地形推测结果。', 'No terrain estimate was saved for this map.')
     : result.status === 'noCandidate'
       ? ui('没有匹配的候选组合。', 'No matching configuration was found.')
       : result.status === 'unsupported'

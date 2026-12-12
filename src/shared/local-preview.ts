@@ -22,6 +22,7 @@ export function snapshotMap(map: MapData): MapSnapshot {
 
 export async function readSnapshot(snapshot: MapSnapshot): Promise<MapData> {
   const map = JSON.parse(await snapshot.features.text()) as Omit<MapData, 'terrain'>;
+  if (snapshot.terrainInference) map.terrainInference = snapshot.terrainInference;
   const terrain: TerrainData = {
     ...snapshot.bounds,
     pixels: new Uint8Array(await snapshot.pixels.arrayBuffer()),

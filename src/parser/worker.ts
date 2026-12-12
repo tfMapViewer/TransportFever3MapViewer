@@ -35,6 +35,16 @@ function errorMessage(err: unknown): string {
   return '无法打开这份存档，请重试。';
 }
 
+async function loadTerrainModule() {
+  const response = await fetch('/assets/terrain-inference/v1.wasm');
+  if (!response.ok) throw new Error('Terrain module unavailable');
+  const type = response.headers.get('content-type') || '';
+  if (typeof WebAssembly.compileStreaming === 'function' && type.includes('application/wasm')) {
+    return WebAssembly.compileStreaming(response);
+  }
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
 async function open(request: Extract<MainToWorkerMessage, { type: 'parse' }>) {
   let file = request.file;
   let diagnostics: ReturnType<typeof import('./worker-benchmark.ts').benchmark> | undefined;
@@ -72,17 +82,10 @@ async function open(request: Extract<MainToWorkerMessage, { type: 'parse' }>) {
       }), report);
     }
     scope.postMessage({ type: 'source', name: file.name });
+    let terrainStore: RawStore | undefined;
     const options: PagedParseOptions = {
       onAllocation: diagnostics?.allocation,
-      async loadTerrainModule() {
-        const response = await fetch('/assets/terrain-inference/v1.wasm');
-        if (!response.ok) throw new Error('Terrain module unavailable');
-        const type = response.headers.get('content-type') || '';
-        if (typeof WebAssembly.compileStreaming === 'function' && type.includes('application/wasm')) {
-          return WebAssembly.compileStreaming(response);
-        }
-        return WebAssembly.compile(await response.arrayBuffer());
-      },
+      deferTerrain(store) { terrainStore = store; },
     };
     if (diagnostics?.mode === 'opfs') {
       options.store = await openDisk();
@@ -100,10 +103,8 @@ async function open(request: Extract<MainToWorkerMessage, { type: 'parse' }>) {
     const stats = diagnostics && backing.store?.stats();
     const estimate = diagnostics && stats && await navigator.storage.estimate?.().then(e => e.usage).catch(() => undefined);
     const tempBytes = diagnostics && backing.temp?.handle.getSize();
-    diagnostics?.stage('开始释放原始存储',backing.store);
     delete options.store;
-    await dispose();
-    diagnostics?.stage('原始存储已释放');
+    if (!terrainStore) await dispose();
     await computeCollectedRoutes(map, report);
     const calculated = performance.now();
     let snapshot: MapSnapshot | undefined;
@@ -114,7 +115,14 @@ async function open(request: Extract<MainToWorkerMessage, { type: 'parse' }>) {
     const buffers: ArrayBuffer[] = [map.terrain.pixels.buffer as ArrayBuffer];
     if (map.terrain.depthDm) buffers.push(map.terrain.depthDm.buffer as ArrayBuffer);
     if (map.terrain.shore4) buffers.push(map.terrain.shore4.buffer as ArrayBuffer);
-    scope.postMessage({ type: 'result', result: map, snapshot, needsSweep }, buffers);
+    scope.postMessage({ type: 'result', result: map, snapshot, needsSweep, terrainPending: !!terrainStore }, buffers);
+    if (terrainStore) {
+      // Keep the existing decompressed pages only until this optional pass finishes.
+      const { inferTerrain } = await import('./terrain-inference.ts');
+      const estimate = await inferTerrain(terrainStore, loadTerrainModule);
+      await dispose();
+      scope.postMessage({ type: 'terrain', estimate, needsSweep });
+    }
   } catch (err) {
     await dispose().catch(() => { needsSweep = true; });
     diagnostics?.error(err);
