@@ -6,6 +6,7 @@
 <title>狂热运输3存档查看器</title>
 <link rel="icon" href="/favicon.png" type="image/png" sizes="96x96">
 <link rel="stylesheet" href="/src/client/app.css">
+<link rel="stylesheet" href="/src/client/home.css">
 <script type="module" src="/src/client/app.ts"></script>
 </head>
 <body>
@@ -30,6 +31,7 @@
     </div>
   </div>
   <div class="top-actions">
+    <button id="home-version" class="btn" type="button" hidden></button>
     <!-- kofi-link -->
     <nav aria-label="主导航">
       <button id="nav-toggle" class="btn" type="button" aria-controls="site-destinations" aria-expanded="false">菜单</button>
@@ -47,6 +49,26 @@
       <a class="btn github-link" href="https://github.com/tfMapViewer/TransportFever3MapViewer" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 查看项目源码" title="在 GitHub 查看项目源码">
         <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.51 7.51 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
       </a>
+      <div class="bay-only home-appearance">
+        <button id="home-theme" class="btn" type="button" aria-label="首页外观" aria-expanded="false" aria-controls="home-themes">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#theme-system"/></svg>
+          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
+        </button>
+        <div id="home-themes" role="group" aria-label="首页外观">
+          <button type="button" data-theme="day">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><g id="theme-day"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></g></svg>
+            浅色
+          </button>
+          <button type="button" data-theme="night">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path id="theme-night" d="M20.5 14.5a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z"/></svg>
+            深色
+          </button>
+          <button type="button" data-theme="system">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><g id="theme-system"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></g></svg>
+            跟随系统
+          </button>
+        </div>
+      </div>
       <input data-file id="file" type="file" accept=".sav,.zip" hidden>
     </nav>
   </div>
@@ -80,6 +102,7 @@
       <li>tf3v 在首次投票时保存一个随机编号，最长两年，用于查找和修改已有投票。</li>
       <li>tf3_stats 保存你同意或拒绝统计的选择，为期 180 天。</li>
       </ul>
+      <p>首次访问首页时，浏览器会随机选择并保存首页版本。你可以随时切换，手动选择的版本和首页外观会保存在当前浏览器中。</p>
       <p>浏览器还会保存你选择的界面设置和发布管理凭据。清除浏览器数据前，如需删除已经发布的地图，请先通过“我的发布”删除。</p>
       <h2>托管、安全与外部服务</h2>
       <p>站点应用不会把访客 IP 写入业务数据库，也不会用访客 IP 做统计或限流。发布和投票各使用站点级计数防止滥用。网络和托管服务在建立连接、返回内容和保护服务时仍会接触 IP 等连接信息。适用 GDPR 时，安全和防滥用处理基于第 6(1)(f) 条所述的合法利益。</p>
@@ -94,31 +117,46 @@
   </section>
   <section id="home" class="page" aria-labelledby="launcher-title" hidden>
     <div class="stage">
-      <h1 id="launcher-title">打开存档，查看整张地图</h1>
-      <p class="lede">在浏览器中打开《狂热运输3》的 .sav 存档，查看铁路、公路、车站和产业。放大地图可看建筑细节，也可以导出图片或分享链接。</p>
+      <h1 id="launcher-title"><span class="classic-only">打开存档，查看整张地图</span><span class="bay-only">打开存档，查看地图</span></h1>
+      <p class="lede classic-only">在浏览器中打开《狂热运输3》的 .sav 存档，查看铁路、公路、车站和产业。放大地图可看建筑细节，也可以导出图片或分享链接。</p>
 
+      <p class="lede bay-only">拖入《狂热运输 3》的 .sav 或 .zip 文件，查看城市、车站和运输线路。</p>
       <button class="big-open" type="button" aria-describedby="local-privacy" data-open-save>
         <span class="ring"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13l3-3 3 3"/></svg></span>
+        <svg class="bay-only" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 18V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v2M3 18l2.5-6a2 2 0 0 1 2-1h13a1.5 1.5 0 0 1 1.4 2l-2.1 5.5A2.5 2.5 0 0 1 17.5 20H5a2 2 0 0 1-2-2Z"/></svg>
         <strong>打开本地存档</strong>
         <span class="sub">点击选择，或把 <kbd>.sav</kbd> 或含存档的 <kbd>.zip</kbd> 拖到页面任意位置</span>
       </button>
 
-      <p class="privacy" id="local-privacy"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>存档在浏览器中读取。同意统计后才会上报打开事件及可用的 SHA-256 文件指纹。</p>
+      <div class="home-info">
+        <p class="privacy" id="local-privacy"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="classic-only">存档在浏览器中读取。同意统计后才会上报打开事件及可用的 SHA-256 文件指纹。</span><span class="bay-only">浏览器在本机读取，原始存档不会上传</span></p>
 
-      <div class="secondary">
-        <details id="save-help">
-          <summary class="linkish">在哪里找存档？</summary>
-          <div class="help-pop">
-            <p>Steam 版：进入 Steam 安装目录，打开 <code>userdata/账号编号/3493540/local/save</code>，其中账号编号是你的数字账号目录名。</p>
-            <p>Windows 的 GOG 或 Epic 版：在文件资源管理器地址栏输入 <code>%APPDATA%\Transport Fever 3\save</code> 并回车。</p>
-            <p>把目录里的 <code>.sav</code> 拖到本页，或点击「打开本地存档」选择文件。</p>
-            <a href="https://wiki.transportfever3.com/doku.php?id=gamemanual:installation:gamefilelocations" target="_blank" rel="noopener" aria-label="查看游戏官方目录说明（在新标签页打开）">查看游戏官方目录说明<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6m0-6L10 14m0-9H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/></svg></a>
-          </div>
-        </details>
-        <noscript>启用 JavaScript 后即可打开存档。</noscript>
+        <div class="secondary">
+          <details id="save-help">
+            <summary class="linkish">在哪里找存档？</summary>
+            <div class="help-pop">
+              <p>Steam 版：进入 Steam 安装目录，打开 <code>userdata/账号编号/3493540/local/save</code>，其中账号编号是你的数字账号目录名。</p>
+              <p>Windows 的 GOG 或 Epic 版：在文件资源管理器地址栏输入 <code>%APPDATA%\Transport Fever 3\save</code> 并回车。</p>
+              <p>把目录里的 <code>.sav</code> 拖到本页，或点击「打开本地存档」选择文件。</p>
+              <a href="https://wiki.transportfever3.com/doku.php?id=gamemanual:installation:gamefilelocations" target="_blank" rel="noopener" aria-label="查看游戏官方目录说明（在新标签页打开）">查看游戏官方目录说明<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6m0-6L10 14m0-9H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/></svg></a>
+            </div>
+          </details>
+          <noscript>启用 JavaScript 后即可打开存档。</noscript>
+        </div>
       </div>
     </div>
-    <footer class="home-footer"><a href="/community" data-link>浏览社区分享的地图 →</a></footer>
+    <footer class="home-footer">
+      <a class="classic-only" href="/community" data-link>浏览社区分享的地图 →</a>
+      <div class="bay-only bay-panorama" aria-hidden="true">
+        <img id="bay-day" alt="">
+        <img id="bay-night" alt="">
+      </div>
+      <a class="bay-only bay-community" href="/community" data-link>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></svg>
+        查看社区地图
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></svg>
+      </a>
+    </footer>
   </section>
 
   <section id="community" class="page scroll-page" hidden>

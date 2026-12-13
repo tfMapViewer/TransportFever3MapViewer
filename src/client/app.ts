@@ -1,3 +1,4 @@
+import { setHomeActive } from './home.ts';
 import { ui } from '../viewer/site-language.ts';
 import { pageVisit, statisticsChoice, setStatisticsChoice } from './traffic.ts';
 import { forgetPublication, pendingPublications, publicationLabel, publicationStatus } from './publication.ts';
@@ -161,6 +162,7 @@ $('#edit-dialog').addEventListener('cancel', e => {
   if ($<HTMLButtonElement>('#cancel-edit').disabled) e.preventDefault();
 });
 const headerDisclosures = [
+  { button: $('#home-theme'), panel: $('#home-themes') },
   { button: $('#meta-toggle'), panel: $('#map-details') },
   { button: $('#nav-toggle'), panel: $('#site-destinations') },
 ];
@@ -555,6 +557,7 @@ const resumeHosts: Record<string, string> = {
 };
 
 function showPage(id: string): void {
+  setHomeActive(id === 'home');
   if (id !== 'community') document.querySelector('.community-ad')?.remove();
   if (id === 'community' || id === 'mine') {
     const { page, sort } = communityRoute();

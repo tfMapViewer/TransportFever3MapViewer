@@ -977,11 +977,11 @@ code { background: #ffffff0f; padding: 1px 5px; border-radius: 4px; }
 main { position: relative; min-height: 0; flex: 1; }
 .scroll-page { height: 100%; overflow: auto; padding: 24px 20px 36px; }
 .container { max-width: 1220px; margin: 0 auto; display: grid; gap: 18px; }
-body:has(#home:not([hidden])) {
+body:not([data-home=bay]):has(#home:not([hidden])) {
   isolation: isolate;
   --muted: #c5d8d1;
 }
-body:has(#home:not([hidden]))::before {
+body:not([data-home=bay]):has(#home:not([hidden]))::before {
   content: "";
   position: fixed;
   inset: 0;
@@ -992,7 +992,7 @@ body:has(#home:not([hidden]))::before {
               radial-gradient(ellipse var(--home-shade-width, 52%) 55% at center, #0b2029f2, #0b2029d9 48%, #0b20293d 100%),
               var(--bg) url("/home-terrain.webp") center / cover no-repeat;
 }
-body:has(#home:not([hidden])) .top { border-color: transparent; }
+body:not([data-home=bay]):has(#home:not([hidden])) .top { border-color: transparent; }
 body:has(#home:not([hidden])) #open-file { display: none; }
 #home { display: flex; flex-direction: column; height: 100%; overflow: auto; }
 .stage { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 34em); place-content: center; justify-items: center; gap: 14px; padding: 12px 20px 40px; text-align: center; }
@@ -2293,7 +2293,7 @@ button.stop-pill[aria-current=location] { border-color: var(--focus); background
 #stats-prompt a { display: inline-block; color: var(--text); }
 #stats-prompt > div { display: flex; flex: none; gap: 6px; }
 #stats-prompt .btn { padding: 4px 10px; font-size: 12.5px; }
-body:has(#stats-prompt:not([hidden])) .stage { padding-bottom: 72px; }
+body:not([data-home=bay]):has(#stats-prompt:not([hidden])) .stage { padding-bottom: 72px; }
 body:has(#viewer:not([hidden])) #stats-prompt { bottom: calc(var(--edge) + 56px); }
 @media (min-width: 761px) { body:has(#viewer:not([hidden])) #stats-prompt { bottom: calc(var(--edge) + 96px); } }
 @media (prefers-reduced-motion: no-preference) {
@@ -2301,7 +2301,7 @@ body:has(#viewer:not([hidden])) #stats-prompt { bottom: calc(var(--edge) + 56px)
   @keyframes consent-in { from { opacity: 0; translate: 0 12px; } }
 }
 @media (max-width: 640px) {
-  body:has(#stats-prompt:not([hidden])) .stage { padding-bottom: 100px; }
+  body:not([data-home=bay]):has(#stats-prompt:not([hidden])) .stage { padding-bottom: 100px; }
   #stats-prompt { flex-wrap: wrap; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); width: calc(100% - 16px); padding: 10px 12px; font-size: 12px; }
   #stats-prompt p { flex-basis: 100%; }
   #stats-prompt > div { flex: 1; }

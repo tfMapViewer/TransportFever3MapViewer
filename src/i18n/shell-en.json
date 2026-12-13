@@ -1,4 +1,13 @@
 {
+  "打开存档，查看地图": "Open a save, explore your map",
+  "拖入《狂热运输 3》的 .sav 或 .zip 文件，查看城市、车站和运输线路。": "Drop a Transport Fever 3 .sav or .zip file here to see towns, stations and routes.",
+  "浏览器在本机读取，原始存档不会上传": "Your save stays on this device.",
+  "首页外观": "Home appearance",
+  "浅色": "Light",
+  "深色": "Dark",
+  "跟随系统": "Use system setting",
+  "查看社区地图": "Community maps",
+  "首次访问首页时，浏览器会随机选择并保存首页版本。你可以随时切换，手动选择的版本和首页外观会保存在当前浏览器中。": "On your first visit to the home page, your browser randomly selects and remembers a version. You can switch at any time. Your browser saves your choice and the home page appearance.",
   "关闭": "Close",
   "狂热运输3存档查看器": "Transport Fever 3 Save Viewer",
   "界面语言": "Interface language",

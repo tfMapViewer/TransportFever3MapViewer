@@ -50,6 +50,212 @@ function minimalValidSave(name) {
   return { name, mimeType: 'application/octet-stream', buffer };
 }
 
+test('home rollout stays in its original half until explicitly switched', { skip: skipReason }, async t => {
+  for (const [byte, initial] of [[127, 'bay'], [128, 'classic']]) {
+    const context = await browser.newContext({ reducedMotion: 'reduce' });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    // Reverse the random input on reload so a second draw cannot pass as sticky.
+    await page.addInitScript(first => {
+      const original = crypto.getRandomValues.bind(crypto);
+      crypto.getRandomValues = array => {
+        if (array.length !== 1) return original(array);
+        return array.fill(localStorage.getItem('tf3.home.rollout-v1') ? 255 - first : first);
+      };
+    }, byte);
+    const requests = [];
+    page.on('request', req => requests.push(new URL(req.url()).pathname));
+    await page.goto(base + '/community');
+    assert.equal(await page.evaluate(() => localStorage.getItem('tf3.home.rollout-v1')), null);
+    await page.click('.brand');
+    const home = page.locator('body');
+    assert.equal(await home.getAttribute('data-home'), initial);
+    await page.reload();
+    assert.equal(await home.getAttribute('data-home'), initial);
+    assert.equal(await page.evaluate(() => localStorage.getItem('tf3.home.version')), null);
+    assert.equal(requests.some(path => /\/bundle\/(night|day|steam)-/.test(path)), initial === 'bay');
+    assert.ok(!requests.includes('/api/visit'));
+    const other = await context.newPage();
+    await other.goto(base);
+    assert.equal(await other.getAttribute('body', 'data-home'), initial);
+    await page.click('#home-version');
+    const changed = initial === 'bay' ? 'classic' : 'bay';
+    await other.waitForSelector('body[data-home=' + changed + ']');
+    await page.reload();
+    assert.equal(await home.getAttribute('data-home'), changed);
+    assert.equal(await page.evaluate(() => localStorage.getItem('tf3.home.rollout-v1')), initial);
+    await page.click('#home-version');
+    await page.reload();
+    assert.equal(await home.getAttribute('data-home'), initial);
+    assert.equal(await page.evaluate(() => localStorage.getItem('tf3.home.version')), initial);
+  }
+});
+
+test('the home page keeps its server-rendered help when the entry script fails', { skip: skipReason }, async t => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route('**/bundle/index-*.js', route => route.abort('failed'));
+  await page.goto(base);
+  assert.equal(await page.getAttribute('body', 'data-home'), null);
+  assert.ok(await page.locator('#launcher-title').isVisible());
+  assert.ok(await page.locator('.big-open').isVisible());
+  await page.click('#save-help summary');
+  assert.ok(await page.locator('.help-pop').isVisible());
+  await page.click('.home-footer a.classic-only');
+  await page.waitForURL(base + '/community');
+});
+
+async function chooseAppearance(page, mode) {
+  await page.click('#home-theme');
+  await page.click('#home-themes [data-theme=' + mode + ']');
+}
+
+test('reselecting the initial bay appearance retries a failed image', { skip: skipReason }, async t => {
+  for (const [scene, colorScheme, origin] of [
+    ['day', 'light', base], ['night', 'dark', base.replace('127.0.0.1', 'localhost')],
+  ]) {
+    const page = await browser.newPage({ colorScheme });
+    t.after(() => page.close());
+    await page.addInitScript(() => localStorage.setItem('tf3.home.version', 'bay'));
+    let attempts = 0;
+    await page.route('**/bundle/' + scene + '-*.webp', route =>
+      ++attempts === 1 ? route.abort('failed') : route.continue());
+    await page.goto(origin);
+    assert.equal(attempts, 1);
+    assert.equal(await page.getAttribute('body', 'data-scene'), scene);
+    await chooseAppearance(page, scene);
+    const image = page.locator('#bay-' + scene);
+    await image.evaluate(el => el.decode());
+    assert.equal(attempts, 2);
+    assert.ok(await image.evaluate(el => el.naturalWidth > 0));
+  }
+});
+
+test('bay appearance follows system changes, respects manual choices and only fetches needed scenes', { skip: skipReason }, async t => {
+  const page = await browser.newPage({ colorScheme: 'light', reducedMotion: 'no-preference' });
+  t.after(() => page.close());
+  await page.addInitScript(() => localStorage.setItem('tf3.home.version', 'bay'));
+  const pictures = [];
+  page.on('request', req => {
+    const name = new URL(req.url()).pathname.match(/\/bundle\/(day|night|steam)-/);
+    if (name) pictures.push(name[1]);
+  });
+  await page.goto(base);
+  assert.deepEqual(pictures, ['day']);
+  assert.equal(await page.getAttribute('body', 'data-scene'), 'day');
+  assert.equal(await page.getAttribute('[data-theme=system]', 'aria-pressed'), 'true');
+  assert.equal(await page.locator('#home-steam').count(), 0);
+  const labels = await page.locator('#home-themes button').allTextContents();
+  assert.deepEqual(labels.map(label => label.trim()), ['浅色', '深色', '跟随系统']);
+  await page.click('#home-theme');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.locator('#home-themes').isHidden());
+  assert.ok(await page.locator('#home-theme:focus').count());
+
+  // Delayed night must neither blank the day panorama nor override a newer choice.
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  t.after(release);
+  await page.route('**/bundle/night-*.webp', async route => {
+    await hold;
+    await route.continue();
+  });
+  const requested = page.waitForRequest('**/bundle/night-*.webp');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await requested;
+  assert.equal(await page.getAttribute('body', 'data-scene'), 'day');
+  await chooseAppearance(page, 'day');
+  release();
+  await page.evaluate(() => document.querySelector('#bay-night').decode());
+  assert.equal(await page.getAttribute('body', 'data-scene'), 'day');
+  await chooseAppearance(page, 'system');
+  await page.waitForSelector('body[data-scene=night]');
+  assert.ok(await page.locator('#bay-night').evaluate(el => el.getAnimations().some(a => a.transitionProperty === 'opacity')));
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForSelector('body[data-scene=day]');
+  await chooseAppearance(page, 'night');
+  await page.waitForSelector('body[data-scene=night]');
+  await page.reload();
+  assert.equal(await page.getAttribute('body', 'data-scene'), 'night');
+  assert.equal(await page.getAttribute('[data-theme=night]', 'aria-pressed'), 'true');
+  await page.evaluate(() => localStorage.setItem('tf3.home.scene', 'steam'));
+  await page.reload();
+  assert.equal(await page.getAttribute('[data-theme=day]', 'aria-pressed'), 'true');
+  assert.ok(!pictures.includes('steam'));
+});
+
+test('home with storage disabled defaults to classic and allows in-page choices', { skip: skipReason }, async t => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.addInitScript(() => {
+    for (const key of ['localStorage', 'sessionStorage']) {
+      Object.defineProperty(window, key, { get() { throw new DOMException('Blocked', 'SecurityError'); } });
+    }
+  });
+  await page.goto(base);
+  assert.equal(await page.getAttribute('body', 'data-home'), 'classic');
+  await page.click('#home-version');
+  await chooseAppearance(page, 'day');
+  await page.click('.bay-community');
+  await page.goBack();
+  assert.equal(await page.getAttribute('body', 'data-scene'), 'day');
+  await page.reload();
+  assert.equal(await page.getAttribute('body', 'data-home'), 'classic');
+});
+
+test('bay home retains scenes and version across language and route changes, opens a real preview', { skip: skipReason }, async t => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await page.goto(base);
+  if (await page.getAttribute('body', 'data-home') === 'classic') await page.click('#home-version');
+  assert.equal(await page.textContent('#home-version'), '返回旧版');
+  assert.ok(await page.getByRole('heading', { name: '打开存档，查看地图' }).isVisible());
+  const theme = page.locator('#home-theme');
+  await theme.press('Space');
+  await page.click('[data-theme=day]');
+  await page.waitForSelector('body[data-scene=day]');
+  await Promise.all([page.waitForNavigation(), page.selectOption('#site-language', 'en')]);
+  assert.equal(await page.getAttribute('body', 'data-scene'), 'day');
+  assert.equal(await page.textContent('#home-version'), 'Classic home');
+  assert.equal(await theme.getAttribute('aria-label'), 'Home appearance');
+  assert.equal(await theme.getAttribute('title'), 'Light');
+  assert.equal(await page.locator('#bay-night').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+  assert.ok(await page.getByRole('heading', { name: 'Open a save, explore your map' }).isVisible());
+  for (const [width, height] of [[320, 568], [320, 640], [390, 844], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    for (const selector of ['#home-version', '.big-open', '#home-theme', '.bay-community', '#stats-prompt [data-stats=deny]']) {
+      assert.ok(await page.locator(selector).evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }), selector + ' at width ' + width);
+    }
+  }
+  await page.click('#save-help summary');
+  assert.ok(await page.locator('.help-pop').isVisible());
+  await page.keyboard.press('Escape');
+  await chooseAppearance(page, 'night');
+  await page.waitForSelector('body[data-scene=night]');
+  await page.click('.bay-community');
+  await page.waitForURL(base + '/community');
+  assert.equal(await page.getAttribute('body', 'data-scene'), null);
+  assert.ok(await page.locator('#home-version').isHidden());
+  await page.goBack();
+  assert.equal(await theme.getAttribute('title'), 'Dark');
+  const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.click('.big-open')]);
+  await picker.setFiles(minimalValidSave('bay.sav'));
+  await page.waitForSelector('#publish:not([hidden])');
+  assert.equal(await page.getAttribute('body', 'data-home'), null);
+  await page.click('.brand');
+  await page.click('#home-version');
+  assert.equal(await page.textContent('#home-version'), 'Try new home');
+  assert.ok(await page.locator('#resume-local').isVisible());
+  await page.click('#home-version');
+  await page.click('#resume-local');
+  await page.waitForSelector('#publish:not([hidden])');
+  assert.equal(await page.textContent('#v-title'), 'bay.sav');
+});
+
 test('navigating away while viewer chunk is loading cancels pending open and stale errors', { skip: skipReason }, async () => {
   // Case 1: chunk eventually resolves after user navigated to /community
   {
