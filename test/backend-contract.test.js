@@ -456,6 +456,19 @@ function defineContractSuite(name, createRuntime) {
       assert.equal(catalog.headers.get('cache-control'), 'no-cache');
 
       const homeHtml = await (await fetch(rt.base + '/')).text();
+      assert.doesNotMatch(homeHtml, /<link\b[^>]*rel="icon"[^>]*\.svg/i);
+      assert.match(homeHtml, /rel="icon" href="\/favicon\.ico" type="image\/x-icon" sizes="16x16 32x32"/);
+      assert.match(homeHtml, /rel="icon" href="\/favicon\.png" type="image\/png" sizes="96x96"/);
+      for (const [file, mime] of [
+        ['logo.svg', /^image\/svg\+xml/],
+        ['favicon.png', /^image\/png/],
+        ['favicon.ico', /^image\/(x-icon|vnd\.microsoft\.icon)/],
+      ]) {
+        const icon = await fetch(rt.base + '/' + file);
+        assert.equal(icon.status, 200, file);
+        assert.match(icon.headers.get('content-type'), mime, file);
+        await icon.arrayBuffer();
+      }
       const bundleMatch = homeHtml.match(/src="(\/bundle\/[^"]+\.js)"/);
       assert.ok(bundleMatch, 'built bundle script should be referenced in home HTML');
       const bundle = await fetch(rt.base + bundleMatch[1]);
